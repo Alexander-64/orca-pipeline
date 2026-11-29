@@ -21,6 +21,7 @@ declare module 'orca' {
     'run.repair': { input: { id: string }; output: { dashboard: Dashboard; report: import('./types').RecoveryReport } }
     'run.diff': { input: { id: string }; output: { patch: string; digest: string; source: string; files: string[] } }
     'run.accept': { input: { id: string; digest: string }; output: { accepted: true } }
+    'run.start-local': { input: { workspaceId: string; source: string; requestId: string }; output: { run: PipelineRun } }
     'run.start': { input: { workspaceId: string; source: string; separateWorkspace?: boolean }; output: { run: PipelineRun } }
     'run.open': { input: { id: string; dispatchId?: string }; output: { opened: true } }
     'run.assign-agent': { input: { id: string; stepId: string; agent: string }; output: { run: PipelineRun } }

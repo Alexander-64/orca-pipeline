@@ -229,6 +229,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     return json({ plan: planner.get(id) })
   })
 
+  orca.panels.handle('run.start-local', async ({ workspaceId, source, requestId }) => {
+    const workspace = (await workspaces()).find(candidate => candidate.id === workspaceId)
+    if (!workspace) throw new Error('Choose an available workspace.')
+    parseScenario(source)
+    return json({ run: await terminalBridge.start(workspace, source, requestId) })
+  })
+
   orca.panels.handle('run.start', async ({ workspaceId, source, separateWorkspace }) => {
     await initialize()
     const scenario = parseScenario(source)

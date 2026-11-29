@@ -2,6 +2,7 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "Start with local executors": "Запустить с локальными исполнителями",
   "Open previous session · {0}": "Открыть предыдущую сессию · {0}",
   "Open next session · {0}": "Открыть следующую сессию · {0}",
   "Removed report lines": "Удалённые строки отчёта",

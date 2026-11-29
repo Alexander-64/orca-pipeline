@@ -88,3 +88,20 @@ test('cold archive pages include 151 runs with tied timestamps and keep an opene
     assert.deepEqual((await bridge.poll()).map(run => [run.id, run.status]), [['000', 'done']])
   } finally { store.close(); await rm(path, { recursive: true, force: true }) }
 })
+
+test('launch forwards the draft with its replay ID and binds the returned local run', async () => {
+  const workspace: Workspace = { id: 'workspace', kind: 'folder', path: '/project', name: 'Project', branch: null, hostId: null }
+  const run: PipelineRun = { id: 'run', runId: 'runtime', coordinatorHandle: 'supervisor', workspaceId: 'folder:/project',
+    workspacePath: workspace.path, scenario, tasks: {}, status: 'running', createdAt: '', updatedAt: '', backend: 'local' }
+  const bridge = new TerminalRunBridge(async (path, request) => {
+    assert.equal(path, workspace.path)
+    assert.deepEqual(request, { id: 'launch-id', command: 'run', source: 'draft', backend: 'local' })
+    return run
+  })
+  await assert.rejects(bridge.start({ ...workspace, hostId: 'remote' }, 'draft', 'launch-id'), /local workspace/)
+  const started = await bridge.start(workspace, 'draft', 'launch-id')
+  assert.equal(started.controller, 'terminal')
+  assert.equal(bridge.get(run.id)?.workspaceId, workspace.id)
+  const wrong = new TerminalRunBridge(async () => ({ ...run, workspacePath: '/another' }))
+  await assert.rejects(wrong.start(workspace, 'draft', 'launch-id'), /receipt/)
+})

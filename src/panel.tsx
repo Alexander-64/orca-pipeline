@@ -248,13 +248,26 @@ function supportsSeparateWorkspace(workspace?: Workspace): boolean {
   return workspace?.kind === 'worktree' && (!workspace.hostId || workspace.hostId === 'local')
 }
 
-async function start(): Promise<void> {
+const pendingLocalStart = atom<{ workspaceId: string; source: string; requestId: string } | null>('pipeline.pending-local-start', null, { persist: 'plugin' })
+
+async function start(local = false): Promise<void> {
   if (viewingRun()) return
   await action(async () => {
     const id = read(workspaceId)
     if (!id) throw new Error(t("Choose a workspace"))
     const workspace = read(data)?.workspaces.find(item => item.id === id)
-    const { run } = await plugin.request('run.start', { workspaceId: id, source: read(draft), separateWorkspace: supportsSeparateWorkspace(workspace) && read(separateWorkspace) }, { timeoutMs: 120_000 })
+    const source = read(draft)
+    let run: PipelineRun
+    if (local) {
+      const previous = read(pendingLocalStart)
+      const pending = previous?.workspaceId === id && previous.source === source ? previous
+        : { workspaceId: id, source, requestId: `launch_${Date.now()}_${Math.random().toString(36).slice(2)}` }
+      set(pendingLocalStart, pending)
+      run = (await plugin.request('run.start-local', pending, { timeoutMs: 120_000 })).run
+      set(pendingLocalStart, null)
+    } else {
+      run = (await plugin.request('run.start', { workspaceId: id, source, separateWorkspace: supportsSeparateWorkspace(workspace) && read(separateWorkspace) }, { timeoutMs: 120_000 })).run
+    }
     set(runId, run.id)
     set(runMode, 'existing')
     set(stepId, '')
@@ -324,6 +337,7 @@ function viewingRun(): boolean {
 }
 
 function newRun(): void {
+  set(pendingLocalStart, null)
   set(runMode, 'new')
   set(stepId, '')
   set(stage, 'project')
@@ -887,7 +901,9 @@ function LaunchView() {
     {read(draftError) ? <Callout tone="danger" title={t("Scenario needs changes")}><Text>{diagnosis(read(draftError))}</Text></Callout> : null}
     <Row gap="sm" wrap>
       <Button variant="ghost" onPress={() => set(stage, 'steps')}>{t("Back: steps and agents")}</Button>
-      <Button icon="play" disabled={read(busy) || !workspace || !scenario || !!read(draftError) || locationConflict} onPress={start}>{t("Start run")}</Button>
+      <Button icon="play" disabled={read(busy) || !workspace || !scenario || !!read(draftError) || locationConflict} onPress={() => start()}>{t("Start run")}</Button>
+      {workspace && (!workspace.hostId || workspace.hostId === 'local') && !separate && scenario?.steps.every(step => step.placement.host === 'local' && step.placement.worktree === 'current') ?
+        <Button variant="outline" disabled={read(busy) || !!read(draftError)} onPress={() => start(true)}>{t("Start with local executors")}</Button> : null}
     </Row>
     </Stack>
     </Collapsible>

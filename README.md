@@ -16,6 +16,8 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 4. In **Launch**, expand **Run preview** to inspect agent order, review steps and acceptance commands. Check the working folder. A separate Git workspace starts from the current commit. To include uncommitted changes, select the original working folder. Choose **Start run**.
 5. Follow progress in the monitor. Select a step to open its agent session, answer a question or inspect a failed check. **View result** opens the final output. Partial results are available while a run is in progress.
 
+For a local project with a running standalone supervisor, turn off the separate-workspace option and choose **Start with local executors** on the Launch tab. This uses the project’s configured executors and keeps progress, approvals and results in the panel. Start the supervisor once with `pipeline status` in that project.
+
 Use the run selector at the top to return to another project’s history. Saved runs keep their original parameters. **New run** opens an editable draft. If a launch is unconfirmed, **Diagnose and continue** checks the launch journal and existing agent sessions.
 
 The interface starts in English. Choose **Русский** in **English / Русский** at the top of the panel. Orca saves the preference for the panel and graph editor. Your YAML, step titles, agent replies and command output keep their original text.

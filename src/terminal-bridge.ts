@@ -73,6 +73,26 @@ export class TerminalRunBridge {
     } finally { this.polling = false }
   }
 
+  async start(workspace: Workspace, source: string, requestId: string): Promise<PipelineRun> {
+    if (workspace.hostId && workspace.hostId !== 'local') throw new Error('Project executors require a local workspace.')
+    if (!requestId || requestId.length > 160) throw new Error('A stable launch request ID is required.')
+    let result: PipelineRun
+    try {
+      result = await this.send(workspace.path, { id: requestId, command: 'run', source, backend: 'local' }, 110_000) as PipelineRun
+    } catch (error) {
+      if (['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+        throw new Error('Start the local runtime by running pipeline status in the selected project, then retry.')
+      }
+      throw error
+    }
+    if (!result?.id || result.workspacePath !== workspace.path || result.backend !== 'local') {
+      throw new Error('Local launch receipt does not match the selected workspace.')
+    }
+    const run: PipelineRun = { ...result, controller: 'terminal', workspaceId: workspace.id, sourceWorkspaceId: workspace.id }
+    this.locations.set(run.id, { workspace, run })
+    return run
+  }
+
   async control(id: string, command: string, fields: Pick<Request, 'stepId' | 'agent' | 'resolution'> = {}): Promise<PipelineRun> {
     const location = this.locations.get(id)
     if (!location) throw new Error('Запуск консоли не найден в выбранном проекте')
