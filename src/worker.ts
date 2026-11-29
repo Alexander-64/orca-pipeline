@@ -37,6 +37,21 @@ function json<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+function panelRun(run: PipelineRun, budget = 900_000): PipelineRun {
+  if (Buffer.byteLength(JSON.stringify(run)) <= budget) return run
+  const view = json(run)
+  for (const task of Object.values(view.tasks)) {
+    const attempts = [...task.attempts, ...(task.history ?? []).flatMap(revision => revision.attempts)]
+    for (const attempt of attempts) {
+      for (const key of ['output', 'checkpointPreview'] as const) {
+        const value = attempt[key]
+        if (value && value.length > 1200) attempt[key] = value.slice(0, 600) + '\n[…]\n' + value.slice(-600)
+      }
+    }
+  }
+  return view
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   const storage = new ChunkedJsonStorage(orca.storage)
   let beadsExecutable = 'bd'
@@ -61,7 +76,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     },
     pr: new GhPrClient(),
     save,
-    notify: (run) => orca.panels.post('run.changed', { run: json(run) }),
+    notify: (run) => orca.panels.post('run.changed', { run: json(panelRun(run)) }),
     log: (text) => orca.log(text)
   }
   const coordinator = new Coordinator(coordinatorDeps)
@@ -83,7 +98,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (run.status === 'running' || run.status === 'paused' || run.status === 'failed' && Object.values(run.tasks).some(task => task.attempts.at(-1)?.status === 'running')) void coordinator.tick(run.id)
       }
       for (const plan of planner.list()) void planner.tick(plan.id)
-      void terminalBridge.poll().then(runs => { for (const run of runs) orca.panels.post('run.changed', { run: json(run) }) }).catch(error => orca.log(`Terminal pipeline: ${message(error)}`))
+      void terminalBridge.poll().then(runs => { for (const run of runs) orca.panels.post('run.changed', { run: json(panelRun(run)) }) }).catch(error => orca.log(`Terminal pipeline: ${message(error)}`))
     }, Math.max(500, Math.min(60_000, intervalMs)))
     pollingTimer.unref()
   }
@@ -93,6 +108,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return result.workspaces
   }
 
+  // The picker is a preview. Complete history stays in the paged history endpoint.
+  // Reserve space for the selected run even if it falls outside the most recent page.
   const dashboard = async (workspaceId?: string, selectedRunId?: string): Promise<Dashboard> => {
     const available = await workspaces()
     const selected = available.find((workspace) => workspace.id === workspaceId) ?? available[0]
@@ -123,7 +140,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     const visibleRuns = runHistory.filter(run => !selected || run.workspaceId === selected.id || run.sourceWorkspaceId === selected.id)
     const agents = await discoverAgents(() => orca.host.call('agents.list'), () => client.call(['account', 'list'], 5000))
     const [projects, repos] = await Promise.all([client.call(['project', 'list']).catch(() => ({})), client.call(['repo', 'list']).catch(() => ({}))])
-    return json({ ...readModelCatalog(), projects: projectOptions(projects, repos, available), agents, plans: planner.list().filter(plan => !plan.workspaceId || plan.workspaceId === selected?.id), runs: visibleRuns, runHistory, beads, beadsError, beadsEnabled, recoveryWarning, recoveryRunIds: affectedRuns ? [...affectedRuns] : undefined, workspaces: available, metrics: metricsForRuns(visibleRuns) })
+    const base = { ...readModelCatalog(), projects: projectOptions(projects, repos, available), agents,
+      plans: planner.list().filter(plan => !plan.workspaceId || plan.workspaceId === selected?.id),
+      beads, beadsError, beadsEnabled, recoveryWarning, recoveryRunIds: affectedRuns ? [...affectedRuns] : undefined,
+      workspaces: available, metrics: metricsForRuns(visibleRuns) }
+    const visibleIds = new Set(visibleRuns.map(run => run.id))
+    const preferred = runHistory.find(run => run.id === selectedRunId) ?? visibleRuns[0]
+    const included = new Map<string, PipelineRun>()
+    let availableBytes = 950_000 - Buffer.byteLength(JSON.stringify(base))
+    for (const run of [...(preferred ? [preferred] : []), ...runHistory]) {
+      if (included.has(run.id)) continue
+      const copies = visibleIds.has(run.id) ? 2 : 1
+      const view = run === preferred ? panelRun(run, Math.floor(availableBytes / copies)) : run
+      const size = Buffer.byteLength(JSON.stringify(view)) * copies + 4
+      if (size > availableBytes) continue
+      included.set(run.id, view)
+      availableBytes -= size
+    }
+    return json({ ...base, runs: visibleRuns.filter(run => included.has(run.id)).map(run => included.get(run.id)!),
+      runHistory: runHistory.filter(run => included.has(run.id)).map(run => included.get(run.id)!) })
   }
 
   orca.panels.handle('dashboard.get', async ({ workspaceId, selectedRunId }) => {
@@ -150,7 +185,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = (await workspaces()).find(item => item.id === workspaceId)
     const run = own ?? (workspace && await terminalBridge.lookup(workspace, id))
     if (!run) throw new Error('Run no longer available in this project')
-    return { run: json(run) }
+    return { run: json(panelRun(run)) }
   })
   async function fileWorkspace(id: string): Promise<Workspace> {
     const workspace = (await workspaces()).find(item => item.id === id)

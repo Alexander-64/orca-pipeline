@@ -50,6 +50,23 @@ test('restores persisted runs before answering the first dashboard request', asy
   await worker.deactivate()
 })
 
+test('a selected run with large output fits the panel response and retains its original artifact', async () => {
+  const run = structuredClone(demoRun)
+  run.status = 'done'
+  const output = 'observed output '.repeat(100_000)
+  run.tasks.build.attempts = [{ dispatchId: 'large', agent: 'codex', status: 'done', startedAt: run.createdAt,
+    output, artifactPath: '.agent-pipeline/artifacts/large.json' }]
+  const host = mockHost({ storage: { 'pipeline.runs.v1': [run] },
+    results: { 'agents.list': { agents: [] }, 'workspace.list': { workspaces: [], truncated: false } } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const response = await worker.request('dashboard.get', { selectedRunId: run.id })
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) < 1_048_576)
+    assert.equal(response.runs[0].tasks.build.attempts[0].artifactPath, '.agent-pipeline/artifacts/large.json')
+    assert.deepEqual(host.data().storage['pipeline.runs.v1'], [run])
+  } finally { await worker.deactivate() }
+})
+
 test('restored failure details remain available with an orphaned visible launch receipt', async () => {
   const run = structuredClone(demoRun)
   run.status = 'failed'
