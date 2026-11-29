@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { defaultRunner } from './cli'
 import { RunStore } from '../packages/runtime/store'
 import { request, type Request } from '../packages/core/terminal-ipc'
 import type { PipelineRun, Workspace, HistoryQuery, RunSummary, UserMessage, MessageReceipt } from './types'
@@ -12,7 +13,10 @@ type Send = typeof request
 export class TerminalRunBridge {
   private readonly locations = new Map<string, Location>()
   private polling = false
-  constructor(private readonly send: Send = request) {}
+  constructor(private readonly send: Send = request, private readonly wake = async (path: string) => {
+    const result = await defaultRunner('pipeline', ['status', '-C', path, '--json'], undefined, 15_000)
+    if (result.code) throw new Error(result.stderr.trim() || 'Could not start the project runtime.')
+  }) {}
 
   private async withStore<T>(workspace: Workspace, absent: T, read: (store: RunStore) => T): Promise<T> {
     if (workspace.hostId && workspace.hostId !== 'local') return absent
@@ -76,14 +80,15 @@ export class TerminalRunBridge {
   async start(workspace: Workspace, source: string, requestId: string): Promise<PipelineRun> {
     if (workspace.hostId && workspace.hostId !== 'local') throw new Error('Project executors require a local workspace.')
     if (!requestId || requestId.length > 160) throw new Error('A stable launch request ID is required.')
+    const launch = () => this.send(workspace.path, { id: requestId, command: 'run', source, backend: 'local' }, 110_000) as Promise<PipelineRun>
     let result: PipelineRun
     try {
-      result = await this.send(workspace.path, { id: requestId, command: 'run', source, backend: 'local' }, 110_000) as PipelineRun
+      result = await launch()
     } catch (error) {
-      if (['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-        throw new Error('Start the local runtime by running pipeline status in the selected project, then retry.')
-      }
-      throw error
+      if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      try { await this.wake(workspace.path) }
+      catch { throw new Error('Start the local runtime by running pipeline status in the selected project, then retry.') }
+      result = await launch()
     }
     if (!result?.id || result.workspacePath !== workspace.path || result.backend !== 'local') {
       throw new Error('Local launch receipt does not match the selected workspace.')

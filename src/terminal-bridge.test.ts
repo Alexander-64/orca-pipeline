@@ -102,6 +102,16 @@ test('launch forwards the draft with its replay ID and binds the returned local 
   const started = await bridge.start(workspace, 'draft', 'launch-id')
   assert.equal(started.controller, 'terminal')
   assert.equal(bridge.get(run.id)?.workspaceId, workspace.id)
+  const attempts: string[] = []
+  const woken: string[] = []
+  const cold = new TerminalRunBridge(async (_path, msg) => {
+    attempts.push(msg.id)
+    if (attempts.length === 1) throw Object.assign(new Error('offline'), { code: 'ENOENT' })
+    return run
+  }, async path => { woken.push(path) })
+  assert.equal((await cold.start(workspace, 'draft', 'replay')).id, run.id)
+  assert.deepEqual(woken, [workspace.path])
+  assert.deepEqual(attempts, ['replay', 'replay'])
   const wrong = new TerminalRunBridge(async () => ({ ...run, workspacePath: '/another' }))
   await assert.rejects(wrong.start(workspace, 'draft', 'launch-id'), /receipt/)
 })
