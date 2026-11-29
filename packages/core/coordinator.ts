@@ -997,6 +997,8 @@ export class Coordinator {
     task.pendingTerminalHandle = undefined
     step.fallback = step.fallback.filter(item => item !== agent)
     task.agent = agent
+    task.recoveryAgent = undefined
+    task.retrySameAgent = true
     if (startup) task.startup = { dispatchId: startup.dispatchId, stage: startup.stage }
     else task.startup = undefined
     run.updatedAt = now()
