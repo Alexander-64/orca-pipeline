@@ -124,6 +124,12 @@ let sddCatalogRevision = 0
 let sddCatalogLoading = ''
 
 const trackStep = atom('')
+const trackDrafts = atom<Record<string,{base:string;source:string}>>('pipeline.track-drafts',{}, {persist:'plugin'})
+
+function trackKey() {
+  return JSON.stringify([read(sddCatalog)?.host,selectedProject()?.id,read(sddMode)])
+}
+
 const projectHistory = atom<import('./types').RunSummary[]>([])
 
 function sddProjects(catalog: ProjectCatalog) {
@@ -416,6 +422,7 @@ function newRun(): void {
   set(sddIssue, null)
   set(sddPending, false)
   set(sddAttempt, null)
+  set(trackDrafts,{})
   set(sddMode, 'flow')
   set(runMode, 'new')
   set(stepId, '')
@@ -922,7 +929,10 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
       const attempt = previous?.key === key ? previous
         : {key,id:`sdd_${Date.now()}_${Math.random().toString(36).slice(2)}`}
       const currentFile = read(openedFile)
-      if (attempt.opened && currentFile?.workspaceId === attempt.workspace?.id
+      const track = product.profile?.tracks[mode]
+      const edit = read(trackDrafts)[trackKey()]
+      const changedTemplate = edit && track && track.filename === attempt.preview?.scenario
+      if (!changedTemplate && attempt.opened && currentFile?.workspaceId === attempt.workspace?.id
         && currentFile?.workspaceId === read(workspaceId) && currentFile?.name === attempt.preview?.scenario) {
         set(sddPending,false)
         set(stage,'steps')
@@ -941,7 +951,16 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
       },{timeoutMs:120_000})
       set(sddAttempt,{...attempt,preview,workspace})
       const {source} = await plugin.request('scenario.open',{workspaceId:workspace.id,name:preview.scenario},{timeoutMs:100_000})
-      parseScenario(source)
+      const prepared = parseScenario(source,{expandEvidence:false})
+      let reviewedSource = source
+      if (edit && track && preview.scenario === track.filename) {
+        const original = parseScenario(edit.base,{expandEvidence:false})
+        if (edit.base !== track.source || serializeScenario({...original,objective:prepared.objective}) !== serializeScenario(prepared))
+          throw new Error(t("The prepared pipeline changed. Reset the template draft in Steps before reviewing the task."))
+        const edited = parseScenario(edit.source,{expandEvidence:false})
+        reviewedSource = original.objective === edited.objective && prepared.objective !== original.objective
+          ? serializeScenario({...edited,objective:prepared.objective}) : edit.source
+      }
       update(data, previous => previous && {
         ...previous,workspaces:[...previous.workspaces.filter(item => item.id !== workspace.id),workspace],
         runs:[],plans:[],beads:[],metrics:metricsForRuns([])
@@ -954,7 +973,12 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
       set(fileNames,null)
       set(fileName,preview.scenario)
       set(openedFile,{workspaceId:workspace.id,name:preview.scenario,source})
-      syncDraft(source)
+      if (edit && track && preview.scenario === track.filename) update(trackDrafts,drafts => {
+        const next = {...drafts}
+        delete next[trackKey()]
+        return next
+      })
+      syncDraft(reviewedSource)
       set(sddPending,false)
       set(sddAttempt,{...attempt,preview,workspace,opened:true})
       set(stage,'steps')
@@ -1198,7 +1222,19 @@ function StepsView() {
   const track = project?.profile?.tracks[mode]
   if (project && !reviewedProject()) {
     if (!track) return <Button onPress={() => set(stage,'project')}>{t("Back: project and task")}</Button>
-    const graph = parseScenario(track.source, {expandEvidence:false})
+    const key = trackKey()
+    const edit = read(trackDrafts)[key]
+    const source = edit?.source ?? track.source
+    let graph = parseScenario(track.source,{expandEvidence:false})
+    let invalid = ''
+    try { graph = parseScenario(source,{expandEvidence:false}) }
+    catch (cause) { invalid = message(cause) }
+    const change = (value:string) => update(trackDrafts, drafts => {
+      const next = {...drafts}
+      if (value === track.source) delete next[key]
+      else next[key] = {base:edit?.base ?? track.source,source:value}
+      return next
+    })
     const step = graph.steps.find(item => item.id === read(trackStep)) ?? graph.steps[0]
     return <Stack gap="md">
       <Select label={t("Pipeline template")} value={mode}
@@ -1212,7 +1248,10 @@ function StepsView() {
       <Select label={t("Pipeline step")} value={step.id} options={graph.steps.map(item => ({value:item.id,label:item.title}))} onChange={value => set(trackStep,value)} />
       <Text>{step.spec}</Text>
       <Text>{t("Checks: {0}",step.acceptance.join(', '))}</Text>
-      <Text size="sm">{t("Prepare the task in Project to edit and launch this pipeline.")}</Text>
+      <Textarea label={t("Scenario YAML")} value={source} rows={14} onChange={change} />
+      {invalid ? <Callout tone="danger" title={t("Invalid YAML · showing the last valid graph")}><Text>{invalid}</Text></Callout> : null}
+      {edit ? <Button variant="ghost" onPress={() => change(track.source)}>{t("Reset template draft")}</Button> : null}
+      <Text size="sm">{t("Choose the task in Project. A prepared package can supply its own pipeline.")}</Text>
       <Button onPress={() => set(stage,'project')}>{t("Back: project and task")}</Button>
     </Stack>
   }

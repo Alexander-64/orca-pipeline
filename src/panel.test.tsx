@@ -521,7 +521,13 @@ steps:
     await view.select({label:'Pipeline template'},'fix')
     assert.equal(view.valueOf({label:'Pipeline step'}),'inspect')
     await view.select({label:'Pipeline step'},'verify')
+    const fixDraft = view.valueOf({label:'Scenario YAML'}) as string
+    await view.type({label:'Scenario YAML'},fixDraft.replace('Inspect fix','Edited repair'),{replace:true})
     await view.select({label:'Pipeline template'},'cr')
+    await view.select({label:'Pipeline template'},'fix')
+    assert.match(view.valueOf({label:'Scenario YAML'}) as string,/Edited repair/)
+    await view.press({text:'Reset template draft'})
+    assert.equal(view.valueOf({label:'Scenario YAML'}),fixDraft)
     await view.select({label:'Pipeline template'},'flow')
     await view.press({text:'Back: project and task'})
     await view.type({label:'Task'},'APP-41')
@@ -539,6 +545,33 @@ steps:
     await view.press({text:'Next: launch'})
     await view.press({text:'Start on selected host'})
     assert.deepEqual(calls,['preview','create','open','launch'])
+    assert.deepEqual(view.errors,[])
+  } finally { await view.unmount() }
+})
+
+test('keeps edits to a track template when binding a free-text task', async () => {
+  const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/copy',hostId:'runtime:example'}
+  const source = 'name: development\nobjective: Template objective\nsteps:\n- id: build\n  title: Design\n  agent: cline\n  spec: Draft the design\n  acceptance: [git diff --check]\n'
+  const track = {track:'A',filename:'development.yaml',source}
+  const view = await mount(panel,{host:mockHost({requests:{
+    'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}]}),
+    'projects.catalog': () => ({directory:'/projects',templates:[{id:'suite',label:'Suite',profile:{
+      tracks:{flow:track,fix:{...track,track:'B'},cr:{...track,track:'C'}},repositories:[],historyPaths:[]
+    },options:[{id:'goal/example',label:'Example',mode:'flow'}]}]}),
+    'projects.preview': () => ({revision:'v1',scenario:track.filename,lines:['Example']}),
+    'projects.create': () => ({workspace}),
+    'scenario.open': () => ({source:source.replace('Template objective','Task objective')})
+  }})})
+  try {
+    await view.settled()
+    await view.select({label:'Pipeline stage'},'steps')
+    await view.type({label:'Scenario YAML'},source.replace('Draft the design','Check the design'),{replace:true})
+    await view.press({text:'Back: project and task'})
+    await view.type({label:'Task'},'Task objective')
+    await view.press({text:'Review steps'})
+    const yaml = view.valueOf({label:'Scenario YAML'}) as string
+    assert.match(yaml,/Check the design/)
+    assert.match(yaml,/Task objective/)
     assert.deepEqual(view.errors,[])
   } finally { await view.unmount() }
 })
