@@ -3,6 +3,8 @@ import type { Request } from './terminal-ipc'
 import type { HistoryQuery } from './types'
 
 export type PanelOperation =
+  | { op: 'project-catalog' }
+  | { op: 'create-project'; input: import('./project-creation').NewProject }
   | { op: 'files' }
   | { op: 'open'; name: string }
   | { op: 'save'; name: string; source: string; previous: string | null }

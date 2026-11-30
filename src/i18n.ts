@@ -2,6 +2,18 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "New project": "Новый проект",
+  "Add existing project": "Добавить существующий проект",
+  "Project on {0}": "Проект на {0}",
+  "Project name": "Название проекта",
+  "Project template": "Шаблон проекта",
+  "Empty folder": "Пустая папка",
+  "Absolute project path": "Абсолютный путь к проекту",
+  "Project type": "Тип проекта",
+  "Folder": "Папка",
+  "Create project": "Создать проект",
+  "Add project": "Добавить проект",
+  "Cancel": "Отмена",
   "Start with local executors": "Запустить с локальными исполнителями",
   "Open previous session · {0}": "Открыть предыдущую сессию · {0}",
   "Open next session · {0}": "Открыть следующую сессию · {0}",

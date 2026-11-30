@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { createProject, projectCatalog } from '../core/project-creation'
 import { RunStore } from '../runtime/store'
 import { request } from '../core/terminal-ipc'
 import { pack, unpack, type PanelOperation } from '../core/panel-wire'
@@ -16,6 +17,8 @@ export async function panelRequest(path: string, token: string, payload: string,
     const op = input.operation
     const workspace: Workspace = { id: path, name: path, kind: 'folder', branch: null, path, hostId: 'local' }
     switch (op.op) {
+      case 'project-catalog': return projectCatalog()
+      case 'create-project': return createProject(op.input)
       case 'files': return listScenarios(workspace)
       case 'open': return openScenario(workspace, op.name)
       case 'save': {

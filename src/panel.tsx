@@ -56,6 +56,13 @@ const diagnosis = (raw?: string | null) => diagnosticText(read(language), raw)
 
 const tab = atom('pipeline.tab', 'scenario', { persist: 'plugin' })
 const launchExpanded = atom<boolean | null>(null)
+const emptyHost = atom<string | null>(null)
+const projectForm = atom<'new' | 'existing' | null>(null)
+const projectName = atom('')
+const projectTemplate = atom('blank')
+const existingKind = atom('git')
+const catalog = atom<import('../packages/core/project-creation').ProjectCatalog | null>(null)
+const createAttempt = atom<{key: string; id: string} | null>('pipeline.create-project-attempt', null, { persist: 'plugin' })
 const projectDrafts = atom<Record<string, string>>('pipeline.project-drafts', {}, { persist: 'plugin' })
 const stage = atom('pipeline.stage', 'project', { persist: 'plugin' })
 const UNINITIALIZED_DRAFT = '\u0000pipeline:new-draft'
@@ -207,7 +214,7 @@ async function refresh(selected?: string): Promise<void> {
     const answer = await plugin.request('dashboard.get', { ...(id ? { workspaceId: id } : {}), ...(read(runId) && read(runMode) !== 'new' ? { selectedRunId: read(runId) } : {}) })
     if (!current()) return
     set(data, answer)
-    if (!id && answer.workspaces[0]) set(workspaceId, answer.workspaces[0].id)
+    if (!id && !read(emptyHost) && answer.workspaces[0]) set(workspaceId, answer.workspaces[0].id)
     set(error, null)
     const latest = answer.plans?.at(-1)
     if (latest) receivePlan(latest)
@@ -771,18 +778,23 @@ function RunPreview() {
 
 function ProjectView() {
   const dashboard = read(data)
-  const hostId = dashboard?.workspaces.find(w => w.id === read(workspaceId))?.hostId ?? 'local'
+  const hostId = read(emptyHost) ?? dashboard?.workspaces.find(w => w.id === read(workspaceId))?.hostId ?? 'local'
   const isPaired = hostId.startsWith('runtime:')
   const candidates = dashboard?.workspaces.filter(w => isPaired ? w.hostId === hostId : !w.hostId?.startsWith('runtime:')) ?? []
   const options = !isPaired && dashboard?.projects?.length ? dashboard.projects.map(p => ({value:p.workspaceId,label:p.name})) : candidates.map(w => ({value:w.id,label:w.name}))
+  const host = isPaired ? hostId.slice(8) : 'local'
+  function addWorkspace(workspace: Workspace) {
+    update(data, previous => previous && { ...previous, workspaces: [...previous.workspaces.filter(w => w.id !== workspace.id), workspace] })
+  }
   function choose(value: string) {
+    if (value) set(emptyHost, null)
     set(workspaceId, value)
     set(fileName, ''); set(fileNames, null); set(openedFile, null); set(fileStatus, '')
     update(data, previous => previous ? { ...previous, runs: [], beads: [], plans: [], beadsError: undefined, metrics: metricsForRuns([]) } : null)
     set(error, null)
     set(plan, null)
     syncDraft(read(projectDrafts)[value] ?? defaultScenario(read(language)))
-    set(separateWorkspace, supportsSeparateWorkspace(dashboard?.workspaces.find(item => item.id === value)))
+    set(separateWorkspace, supportsSeparateWorkspace(read(data)?.workspaces.find(item => item.id === value)))
     void refresh(value)
   }
   const disabled = read(busy) || !dashboard?.workspaces.length
@@ -791,17 +803,19 @@ function ProjectView() {
       <Grid minItemWidth="sm" gap="sm">
         {dashboard?.hosts?.length ? <Select label={t("Host")} value={isPaired ? hostId.slice(8) : 'local'}
           options={[{value:'local',label:t("This machine")}, ...dashboard.hosts.map(h => ({value:h.id,label:h.name}))]}
-          onChange={value => action(async () => {
+          disabled={read(busy)} onChange={value => action(async () => {
             const rows = value === 'local' ? dashboard.workspaces.filter(w => !w.hostId?.startsWith('runtime:')) : (await plugin.request('hosts.projects',{id:value})).workspaces
-            if (!rows.length) throw new Error(t("This host has no registered projects."))
-            choose(rows[0].id)
+            set(projectForm, null); set(catalog, null); set(projectName, '')
+            set(emptyHost, value === 'local' ? 'local' : 'runtime:' + value)
+            if (rows.length) addWorkspace(rows[0])
+            choose(rows[0]?.id ?? '')
           })} /> : null}
         <Select
           label={t("Project")}
           value={read(workspaceId)}
           options={options}
           placeholder={t("Choose a project")}
-          onChange={choose}
+          disabled={read(busy)} onChange={choose}
 
         />
         <Select
@@ -821,6 +835,45 @@ function ProjectView() {
           }}
         />
       </Grid>
+      <Row gap="sm">
+        <Button size="sm" disabled={!dashboard || read(busy)} onPress={() => action(async () => {
+          set(projectForm, 'new'); set(projectName, ''); set(catalog, null); set(projectTemplate, 'blank')
+          set(catalog, await plugin.request('projects.catalog', {host}))
+        })}>{t("New project")}</Button>
+        <Button size="sm" variant="ghost" disabled={!dashboard || read(busy)} onPress={() => {
+          set(error, null); set(projectForm, 'existing'); set(projectName, '')
+        }}>{t("Add existing project")}</Button>
+      </Row>
+      {read(projectForm) ? <Card><Stack gap="sm">
+        <Text>{t("Project on {0}", dashboard?.hosts?.find(h => h.id === host)?.name ?? t("This machine"))}</Text>
+        {read(projectForm) === 'new' ? <Stack gap="sm">
+          <Input label={t("Project name")} value={read(projectName)} onChange={value => set(projectName,value)} />
+          <Select label={t("Project template")} value={read(projectTemplate)}
+            options={[{value:'blank',label:t("Empty folder")}, ...(read(catalog)?.templates ?? []).map(p => ({value:p.id,label:p.label}))]}
+            onChange={value => set(projectTemplate,value)} />
+          {read(catalog) ? <Text muted size="xs">{read(catalog)!.directory + '/' + read(projectName).trim()}</Text> : null}
+        </Stack> : <Stack gap="sm">
+          <Input label={t("Absolute project path")} value={read(projectName)} onChange={value => set(projectName,value)} />
+          <Select label={t("Project type")} value={read(existingKind)} options={[{value:'git',label:'Git'},{value:'folder',label:t("Folder")}]} onChange={value => set(existingKind,value)} />
+        </Stack>}
+        <Row gap="sm">
+          <Button disabled={read(busy) || !read(projectName).trim() || (read(projectForm) === 'new' && !read(catalog))} onPress={() => action(async () => {
+            const name = read(projectName).trim()
+            let workspace: Workspace
+            if (read(projectForm) === 'new') {
+              const template = read(projectTemplate)
+              const key = JSON.stringify([host,name,template])
+              if (read(createAttempt)?.key !== key) set(createAttempt,{key,id:'project_' + Date.now() + '_' + Math.random().toString(36).slice(2)})
+              workspace = (await plugin.request('projects.create',{host,project:{name,template,requestId:read(createAttempt)!.id}})).workspace
+              set(createAttempt,null)
+            } else {
+              workspace = (await plugin.request('projects.register',{host,path:name,kind:read(existingKind) === 'git' ? 'git' : 'folder'})).workspace
+            }
+            addWorkspace(workspace); set(projectForm,null); choose(workspace.id)
+          })}>{read(projectForm) === 'new' ? t("Create project") : t("Add project")}</Button>
+          <Button variant="ghost" disabled={read(busy)} onPress={() => set(projectForm,null)}>{t("Cancel")}</Button>
+        </Row>
+      </Stack></Card> : null}
       <TemplateLibrary project={dashboard?.workspaces.find(item => item.id === read(workspaceId))?.path ?? ''} draft={read(draft)} apply={source => { syncDraft(source); set(openedFile, null); set(fileName, ''); set(stage, 'steps') }} t={t} />
       <RepositoryFiles />
       {!isPaired ? <Stack gap="sm"><Collapsible title={t("Plan with an agent")} defaultOpen>

@@ -435,3 +435,27 @@ test('a folder restored from 0.1.3 previews and starts in its actual directory',
     assert.deepEqual(requests, [false])
   } finally { await view.unmount() }
 })
+
+test('creates a project on the chosen host and selects its workspace', async () => {
+  const workspace = {...demoDashboard.workspaces[0], id:'runtime:example/new', name:'Example / New', hostId:'runtime:example', path:'/projects/New'}
+  let created = false
+  const host = mockHost({requests:{
+    'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}],workspaces:[...demoDashboard.workspaces,...(created?[workspace]:[])]}),
+    'hosts.projects': () => ({workspaces:[]}),
+    'projects.catalog': ({host}) => {assert.equal(host,'example');return {directory:'/projects',templates:[{id:'sample',label:'Sample'}]}},
+    'projects.create': ({host,project}) => {
+      assert.equal(host,'example'); assert.equal(project.template,'sample'); assert.equal(project.name,'New')
+      created=true; return {workspace}
+    }
+  }})
+  const view = await mount(panel,{host})
+  await view.select({label:'Host'},'example')
+  await view.press({text:'New project'})
+  await view.type({label:'Project name'},'New')
+  await view.select({label:'Project template'},'sample')
+  await view.press({text:'Create project'})
+  assert.equal(view.valueOf({label:'Project'}),workspace.id)
+  assert.equal(view.valueOf({label:'Host'}),'example')
+  assert.deepEqual(view.errors,[])
+  await view.unmount()
+})
