@@ -33,12 +33,16 @@ async function loadPage(append = false) {
   } finally { if (request === revision) set(loading, false) }
 }
 
-export function HistoryBrowser({ language, workspaces, open }: { language: Language; workspaces: Workspace[]; open: (run: PipelineRun) => void }) {
+export function HistoryBrowser({ language, workspaces, current, open }: { current?: string; language: Language; workspaces: Workspace[]; open: (run: PipelineRun) => void }) {
   const t = (key: Message) => translate(language, key)
   return <Stack gap="xs">
     <Button size="sm" variant="ghost" onPress={() => {
       set(expanded, !read(expanded))
-      if (read(expanded)) void loadPage()
+      if (read(expanded)) {
+        const selected = workspaces.find(w => w.id === current)
+        if (selected?.hostId?.startsWith('runtime:')) set(project, selected.id)
+        void loadPage()
+      }
       else { revision++; set(loading, false) }
     }}>{read(expanded) ? t('Close history') : t('Browse all runs')}</Button>
     {read(expanded) ? <Stack gap="sm">

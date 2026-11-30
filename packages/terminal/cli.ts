@@ -64,6 +64,11 @@ async function main(): Promise<void> {
   const command = positionals[0] ?? (process.stdin.isTTY && process.stdout.isTTY ? 'ui' : 'help')
   if (values.version) { const { version } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')); console.log(values.json ? JSON.stringify({ version }) : version); return }
   let project = await realpath(values.project ?? process.cwd())
+  if (command === 'panel-request') {
+    const { panelRequest } = await import('./panel-request')
+    await panelRequest(project, positionals[1] ?? '', positionals[2] ?? '', ensureSupervisor)
+    return
+  }
   const originalProject = project
   const output = (value: unknown) => console.log(values.json ? JSON.stringify(value) : typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   if (values.help || command === 'help') {

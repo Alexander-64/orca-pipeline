@@ -4,6 +4,7 @@ export {}
 
 declare module 'orca' {
   interface PluginRequests {
+    'hosts.projects': { input: {id: string}; output: {workspaces: import('./types').Workspace[]} }
     'dashboard.get': { input: { workspaceId?: string; selectedRunId?: string }; output: Dashboard }
     'history.list': { input: import('./types').HistoryQuery; output: { rows: import('./types').RunSummary[]; more: boolean } }
     'history.open': { input: { workspaceId: string; id: string }; output: { run: PipelineRun } }
