@@ -17,6 +17,7 @@ import { StorageMutationJournal } from './mutations'
 import { listScenarios, openScenario, saveScenario } from './scenarioFiles'
 import { parseScenario, workspaceRestrictionConflicts } from './scenario'
 import { CodexUsageReader } from './usage'
+import { PairedProjects, paired } from './paired-projects'
 import { TerminalRunBridge } from './terminal-bridge'
 import { ChunkedJsonStorage } from '../packages/core/chunked-storage'
 import type { Bead, Dashboard, PipelineRun, PlannerRun, Workspace, RecoveryReport } from './types'
@@ -61,7 +62,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const isBlocked = (id?: string) => !!recoveryWarning && (!affectedRuns || !id || affectedRuns.has(id))
   let recovering = true
   const client = new OrcaClient(undefined, undefined, new StorageMutationJournal(orca.storage))
-  const terminalBridge = new TerminalRunBridge()
+  const remote = new PairedProjects(client)
+  const terminalBridge = new TerminalRunBridge(undefined, undefined, remote)
   const beadsFor = (workspacePath: string) => new BeadsClient(workspacePath, undefined, beadsExecutable)
   const save = async (run: PipelineRun) => {
     const runs = coordinator.list().map((candidate) => candidate.id === run.id ? run : candidate)
@@ -105,7 +107,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const workspaces = async (): Promise<Workspace[]> => {
     const result = await orca.host.call('workspace.list')
-    return result.workspaces
+    return [...result.workspaces, ...Array.from(remote.projects.values()).flat()].filter((w, i, all) => all.findIndex(other => other.id === w.id) === i)
   }
 
   // The picker is a preview. Complete history stays in the paged history endpoint.
@@ -115,7 +117,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const selected = available.find((workspace) => workspace.id === workspaceId) ?? available[0]
     let beads: Bead[] = []
     let beadsError: string | undefined
-    if (selected && beadsEnabled) {
+    if (selected && !paired(selected) && beadsEnabled) {
       try {
         beads = await beadsFor(selected.path).list()
       } catch (error) {
@@ -130,7 +132,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return []
     })
     if (selectedRunId && ![...ownRuns, ...terminalRuns].some(run => run.id === selectedRunId)) {
-      for (const workspace of available) {
+      for (const workspace of available.filter(w => !paired(w) || w.id === selected?.id)) {
         const pinned = await terminalBridge.lookup(workspace, selectedRunId)
         if (pinned) { terminalRuns.push(pinned); break }
       }
@@ -140,9 +142,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const visibleRuns = runHistory.filter(run => !selected || run.workspaceId === selected.id || run.sourceWorkspaceId === selected.id)
     const agents = await discoverAgents(() => orca.host.call('agents.list'), () => client.call(['account', 'list'], 5000))
     const [projects, repos] = await Promise.all([client.call(['project', 'list']).catch(() => ({})), client.call(['repo', 'list']).catch(() => ({}))])
-    const base = { ...readModelCatalog(), projects: projectOptions(projects, repos, available), agents,
+    const hosts = await remote.hosts().catch(() => [])
+    const base = { hosts, ...readModelCatalog(), projects: projectOptions(projects, repos, available), agents,
       plans: planner.list().filter(plan => !plan.workspaceId || plan.workspaceId === selected?.id),
-      beads, beadsError, beadsEnabled, recoveryWarning, recoveryRunIds: affectedRuns ? [...affectedRuns] : undefined,
+      beads, beadsError, beadsEnabled, recoveryWarning: selected && paired(selected) ? undefined : recoveryWarning, recoveryRunIds: affectedRuns ? [...affectedRuns] : undefined,
       workspaces: available, metrics: metricsForRuns(visibleRuns) }
     const visibleIds = new Set(visibleRuns.map(run => run.id))
     const preferred = runHistory.find(run => run.id === selectedRunId) ?? visibleRuns[0]
@@ -161,8 +164,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       runHistory: runHistory.filter(run => included.has(run.id)).map(run => included.get(run.id)!) })
   }
 
+  orca.panels.handle('hosts.projects', async ({ id }) => ({ workspaces: await remote.select(id) }))
   orca.panels.handle('dashboard.get', async ({ workspaceId, selectedRunId }) => {
     await initialize(true)
+    const host = workspaceId?.match(/^runtime:([^/]+)\//)?.[1]
+    if (host && !remote.projects.has(host)) await remote.select(host)
     return dashboard(workspaceId, selectedRunId)
   })
   orca.panels.handle('history.list', async query => {
@@ -173,7 +179,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       .filter(run => (!query.workspaceId || run.workspaceId === query.workspaceId) && (!query.status || run.status === query.status)
         && (!query.search || (run.name + ' ' + run.id).toLowerCase().includes(query.search.toLowerCase()))
         && (!query.before || run.createdAt < query.before.createdAt || run.createdAt === query.before.createdAt && run.id < query.before.id))
-    const projects = (await workspaces()).filter(workspace => !query.workspaceId || workspace.id === query.workspaceId)
+    const projects = (await workspaces()).filter(workspace => query.workspaceId ? workspace.id === query.workspaceId : !paired(workspace))
     const pages = await Promise.all(projects.map(workspace => terminalBridge.page(workspace, query, limit + 1)))
     const unique = [...new Map([...pages.flat(), ...own].map(row => [row.id, row])).values()]
     unique.sort((a,b) => a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1)
@@ -193,11 +199,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     return workspace
   }
 
-  orca.panels.handle('scenario.files', async ({ workspaceId }) => ({ names: await listScenarios(await fileWorkspace(workspaceId)) }))
-  orca.panels.handle('scenario.open', async ({ workspaceId, name }) => ({ source: await openScenario(await fileWorkspace(workspaceId), name) }))
+  orca.panels.handle('scenario.files', async ({ workspaceId }) => {
+    const workspace = await fileWorkspace(workspaceId)
+    return {names: paired(workspace) ? await remote.call<string[]>(workspace,{op:'files'}) : await listScenarios(workspace)}
+  })
+  orca.panels.handle('scenario.open', async ({ workspaceId, name }) => {
+    const workspace = await fileWorkspace(workspaceId)
+    return {source: paired(workspace) ? await remote.call<string>(workspace,{op:'open',name}) : await openScenario(workspace,name)}
+  })
   orca.panels.handle('scenario.save', async ({ workspaceId, name, source, previous }) => {
-    await saveScenario(await fileWorkspace(workspaceId), name, source, previous)
-    return { saved: true }
+    const workspace = await fileWorkspace(workspaceId)
+    if (paired(workspace)) await remote.call(workspace,{op:'save',name,source,previous})
+    else await saveScenario(workspace,name,source,previous)
+    return {saved:true}
   })
   orca.panels.handle('scenario.validate', async ({ source }) => json({ scenario: parseScenario(source) }))
   orca.panels.handle('beads.action', async ({ workspaceId, id, action }) => {
@@ -276,6 +290,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const scenario = parseScenario(source)
     const sourceWorkspace = (await workspaces()).find((candidate) => candidate.id === workspaceId)
     if (!sourceWorkspace) throw new Error('Выберите доступный workspace')
+    if (paired(sourceWorkspace)) throw new Error('Use the project executors on the selected host.')
     if (separateWorkspace && workspaceRestrictionConflicts(scenario, sourceWorkspace.path).length) throw new Error(`В заданиях разрешена работа только в ${sourceWorkspace.path}. Выберите «Работать в указанной папке» или измените ограничения перед созданием отдельного workspace.`)
     const workspace = separateWorkspace ? await client.createPipelineWorkspace(sourceWorkspace, scenario.name) : sourceWorkspace
     const reviewBase = separateWorkspace ? head(workspace.path) : undefined

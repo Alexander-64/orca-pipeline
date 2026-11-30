@@ -202,6 +202,7 @@ export type HistoryCursor = { createdAt: string; id: string }
 export type RunSummary = HistoryCursor & { name: string; status: PipelineRun['status']; workspaceId: string; controller: 'plugin' | 'terminal' }
 export type HistoryQuery = { workspaceId?: string; status?: string; search?: string; before?: HistoryCursor }
 export type Dashboard = {
+  hosts?: {id:string; name:string}[]
   projects?: Project[]
   agents?: AgentOption[]
   modelCatalogState?: 'undiscovered' | 'ready' | 'unsupported'

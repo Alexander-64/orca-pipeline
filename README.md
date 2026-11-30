@@ -18,6 +18,10 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 
 For a local project with a running standalone supervisor, turn off the separate-workspace option and choose **Start with local executors** on the Launch tab. This uses the project’s configured executors and keeps progress, approvals and results in the panel. Start the supervisor once with `pipeline status` in that project.
 
+### Run on a paired Orca host
+
+Install the matching Pipeline CLI in the paired host's terminal PATH and register the remote project with Orca. In **New run → Project → Host**, select the host and its project. Open a file from **Repository scenarios** and choose **Start on selected host**. The project executors run on that machine. A step using project executors selects the current worktree and local placement, relative to the selected host. **Results** shows the recorded attempts. To reconnect, select the host and project again and open its run under **Browse all runs**.
+
 Use the run selector at the top to return to another project’s history. Saved runs keep their original parameters. **New run** opens an editable draft. If a launch is unconfirmed, **Diagnose and continue** checks the launch journal and existing agent sessions.
 
 The interface starts in English. Choose **Русский** in **English / Русский** at the top of the panel. Orca saves the preference for the panel and graph editor. Your YAML, step titles, agent replies and command output keep their original text.

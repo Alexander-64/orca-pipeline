@@ -394,7 +394,7 @@ function RunPicker() {
     <Button variant="outline" onPress={newRun}>{t("New run")}</Button>
     <Badge tone={run ? 'neutral' : 'accent'}>{run ? t("Parameters locked") : t("New run setup")}</Badge>
   </Box>
-    <HistoryBrowser language={read(language)} workspaces={read(data)?.workspaces ?? []} open={item => {
+    <HistoryBrowser current={read(workspaceId)} language={read(language)} workspaces={read(data)?.workspaces ?? []} open={item => {
       update(data, previous => mergeRun(previous, item))
       set(runId, item.id); set(runMode, 'existing'); set(stepId, ''); set(tab, 'result')
       void refresh()
@@ -704,7 +704,7 @@ function RepositoryFiles() {
   const names = read(fileNames)
   const selected = read(data)?.workspaces.find(item => item.id === id)
   if (!selected) return null
-  if (selected.hostId && selected.hostId !== 'local') return <Collapsible title={t("Repository scenarios")}>
+  if (selected.hostId && selected.hostId !== 'local' && !selected.hostId.startsWith('runtime:')) return <Collapsible title={t("Repository scenarios")}>
     <Text>{t("To open or save a YAML file, select a workspace on the coordinator host.")}</Text>
   </Collapsible>
   return <Collapsible title={t("Repository scenarios")}>
@@ -771,25 +771,38 @@ function RunPreview() {
 
 function ProjectView() {
   const dashboard = read(data)
+  const hostId = dashboard?.workspaces.find(w => w.id === read(workspaceId))?.hostId ?? 'local'
+  const isPaired = hostId.startsWith('runtime:')
+  const candidates = dashboard?.workspaces.filter(w => isPaired ? w.hostId === hostId : !w.hostId?.startsWith('runtime:')) ?? []
+  const options = !isPaired && dashboard?.projects?.length ? dashboard.projects.map(p => ({value:p.workspaceId,label:p.name})) : candidates.map(w => ({value:w.id,label:w.name}))
+  function choose(value: string) {
+    set(workspaceId, value)
+    set(fileName, ''); set(fileNames, null); set(openedFile, null); set(fileStatus, '')
+    update(data, previous => previous ? { ...previous, runs: [], beads: [], plans: [], beadsError: undefined, metrics: metricsForRuns([]) } : null)
+    set(error, null)
+    set(plan, null)
+    syncDraft(read(projectDrafts)[value] ?? defaultScenario(read(language)))
+    set(separateWorkspace, supportsSeparateWorkspace(dashboard?.workspaces.find(item => item.id === value)))
+    void refresh(value)
+  }
   const disabled = read(busy) || !dashboard?.workspaces.length
   return <Stack gap="md">
       <Text muted>{t("Choose a project and describe the task. The planner will create the YAML and open it in a separate Orca tab.")}</Text>
       <Grid minItemWidth="sm" gap="sm">
+        {dashboard?.hosts?.length ? <Select label={t("Host")} value={isPaired ? hostId.slice(8) : 'local'}
+          options={[{value:'local',label:t("This machine")}, ...dashboard.hosts.map(h => ({value:h.id,label:h.name}))]}
+          onChange={value => action(async () => {
+            const rows = value === 'local' ? dashboard.workspaces.filter(w => !w.hostId?.startsWith('runtime:')) : (await plugin.request('hosts.projects',{id:value})).workspaces
+            if (!rows.length) throw new Error(t("This host has no registered projects."))
+            choose(rows[0].id)
+          })} /> : null}
         <Select
           label={t("Project")}
           value={read(workspaceId)}
-          options={dashboard?.projects?.length ? dashboard.projects.map(project => ({ value: project.workspaceId, label: project.name })) : dashboard?.workspaces.map(workspace => ({ value: workspace.id, label: workspace.name })) ?? []}
+          options={options}
           placeholder={t("Choose a project")}
-          onChange={(value) => {
-            set(workspaceId, value)
-            set(fileName, ''); set(fileNames, null); set(openedFile, null); set(fileStatus, '')
-            update(data, previous => previous ? { ...previous, runs: [], beads: [], plans: [], beadsError: undefined, metrics: metricsForRuns([]) } : null)
-            set(error, null)
-            set(plan, null)
-            syncDraft(read(projectDrafts)[value] ?? defaultScenario(read(language)))
-            set(separateWorkspace, supportsSeparateWorkspace(dashboard?.workspaces.find(item => item.id === value)))
-            void refresh(value)
-          }}
+          onChange={choose}
+
         />
         <Select
           label={t("Template")}
@@ -810,7 +823,7 @@ function ProjectView() {
       </Grid>
       <TemplateLibrary project={dashboard?.workspaces.find(item => item.id === read(workspaceId))?.path ?? ''} draft={read(draft)} apply={source => { syncDraft(source); set(openedFile, null); set(fileName, ''); set(stage, 'steps') }} t={t} />
       <RepositoryFiles />
-      <Collapsible title={t("Plan with an agent")} defaultOpen>
+      {!isPaired ? <Stack gap="sm"><Collapsible title={t("Plan with an agent")} defaultOpen>
         <Stack gap="sm">
           <Textarea label={t("Objective")} rows={3} value={read(objective)} placeholder={t("What needs to be done, and how will you check the result?")} onChange={(value) => set(objective, value)} />
           <Row gap="sm" align="end" wrap>
@@ -828,7 +841,7 @@ function ProjectView() {
         </Stack>
       </Collapsible>
       <ModelChoice agent={read(plannerAgent)} scope="Planner" model={read(plannerModel)} effort={read(plannerEffort)} onChange={preferences => { set(plannerModel, preferences.model ?? ''); set(plannerEffort, preferences.effort ?? '') }} />
-      <PlannerSummary />
+      <PlannerSummary /></Stack> : null}
       <Collapsible title={t("Name and objective · {0}", read(validated)?.name ?? t("Scenario"))}>
         <Stack gap="sm">
           <Input label="Scenario name" value={read(scenarioName)} onChange={value => set(scenarioName, value)} />
@@ -874,6 +887,8 @@ function LaunchView() {
   const workspace = read(data)?.workspaces.find(item => item.id === read(workspaceId))
   const conflicts = scenario && workspace ? workspaceRestrictionConflicts(scenario, workspace.path) : []
   const separate = supportsSeparateWorkspace(workspace) && read(separateWorkspace)
+  const remoteProject = workspace?.hostId?.startsWith('runtime:') === true
+  const projectExecutors = scenario?.steps.every(step => step.placement.host === 'local' && step.placement.worktree === 'current')
   const locationConflict = separate && conflicts.length > 0
   return <Stack gap="md">
     <Collapsible title={t("New run · {0}", scenario?.name ?? t("Scenario"))} open={read(launchExpanded) ?? true} onChange={value => set(launchExpanded, value)}>
@@ -901,8 +916,8 @@ function LaunchView() {
     {read(draftError) ? <Callout tone="danger" title={t("Scenario needs changes")}><Text>{diagnosis(read(draftError))}</Text></Callout> : null}
     <Row gap="sm" wrap>
       <Button variant="ghost" onPress={() => set(stage, 'steps')}>{t("Back: steps and agents")}</Button>
-      <Button icon="play" disabled={read(busy) || !workspace || !scenario || !!read(draftError) || locationConflict} onPress={() => start()}>{t("Start run")}</Button>
-      {workspace && (!workspace.hostId || workspace.hostId === 'local') && !separate && scenario?.steps.every(step => step.placement.host === 'local' && step.placement.worktree === 'current') ?
+      <Button icon="play" disabled={read(busy) || !workspace || !scenario || !!read(draftError) || locationConflict || (remoteProject && !projectExecutors)} onPress={() => start(remoteProject)}>{remoteProject ? t("Start on selected host") : t("Start run")}</Button>
+      {workspace && (!workspace.hostId || workspace.hostId === 'local') && !separate && projectExecutors ?
         <Button variant="outline" disabled={read(busy) || !!read(draftError)} onPress={() => start(true)}>{t("Start with local executors")}</Button> : null}
     </Row>
     </Stack>
