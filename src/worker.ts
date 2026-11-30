@@ -2,6 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { head, reviewChanges } from '../packages/runtime/worktree-review'
+import { createProject, projectCatalog, type CreatedProject, type ProjectCatalog } from '../packages/core/project-creation'
+import { isAbsolute, win32 } from 'node:path'
 import { projectOptions } from './projects'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ArtifactStore } from './artifacts'
@@ -129,6 +131,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     return json({ hosts, ...readModelCatalog(), projects: projectOptions(projects, repos, available), agents, plans: planner.list().filter(plan => !plan.workspaceId || plan.workspaceId === selected?.id), runs: visibleRuns, runHistory, beads, beadsError, beadsEnabled, recoveryWarning: selected && paired(selected) ? undefined : recoveryWarning, recoveryRunIds: affectedRuns ? [...affectedRuns] : undefined, workspaces: available, metrics: metricsForRuns(visibleRuns) })
   }
 
+  async function hostWorkspace(host: string) {
+    const rows = await remote.select(host)
+    if (!rows.length) throw new Error('Add an existing folder on this host to open its first project terminal.')
+    return rows[0]
+  }
+  async function registerProject(host: string, created: CreatedProject) {
+    if (!isAbsolute(created.path) && !win32.isAbsolute(created.path)) throw new Error('Enter an absolute path on the selected host.')
+    if (!['git','folder'].includes(created.kind)) throw new Error('Unknown project kind')
+    const list = async () => host === 'local'
+      ? (await workspaces()).filter(workspace => !workspace.hostId || workspace.hostId === 'local')
+      : remote.select(host)
+    const existing = (await list()).find(workspace => workspace.path === created.path)
+    if (existing) return { workspace: existing }
+    const result = await client.call(['repo', 'add', '--environment', host, '--kind', created.kind, '--path', created.path])
+    const path = (result.repo as {path?: string} | undefined)?.path ?? created.path
+    const workspace = (await list()).find(candidate => candidate.path === path)
+    if (!workspace) throw new Error('Project registered. Refresh the project list on this host.')
+    return {workspace}
+  }
+  orca.panels.handle('projects.catalog', async ({host}) => host === 'local' ? projectCatalog() : remote.call<ProjectCatalog>(await hostWorkspace(host), {op:'project-catalog'}))
+  orca.panels.handle('projects.create', async ({host,project}) => {
+    const created = host === 'local' ? await createProject(project) : await remote.call<CreatedProject>(await hostWorkspace(host), {op:'create-project', input:project})
+    return registerProject(host, created)
+  })
+  orca.panels.handle('projects.register', async ({host,path,kind}) => {
+    if (host !== 'local' && !(await remote.hosts()).some(h => h.id === host)) throw new Error('Choose an available paired host')
+    return registerProject(host, {path,kind})
+  })
   orca.panels.handle('hosts.projects', async ({ id }) => ({ workspaces: await remote.select(id) }))
   orca.panels.handle('dashboard.get', async ({ workspaceId, selectedRunId }) => {
     await initialize(true)

@@ -8,6 +8,21 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 
 ![Agent Pipeline showing a recorded check in the Results view](assets/run-results.png)
 
+## Create a project
+
+In **New run → 1. Project**, select the host and click **New project**. Enter a name, pick **Empty folder** or a project template offered by that host, and click **Create project**. The panel selects the new workspace. Use **Add existing project** for a repository or folder already on the host. On a newly paired host, register one existing folder first so Orca can open a terminal there. Paired hosts need a matching Pipeline CLI.
+
+The default project directory is `~/OrcaProjects`. Host operators can configure the directory and templates in `~/.config/agent-pipeline/projects.json`. Each template has an ID, a display label and a fixed command argument array. The first argument is an absolute executable path. The plugin appends the new destination path as the last argument. The command creates that directory and prepares its contents.
+
+```json
+{
+  "directory": "/srv/projects",
+  "templates": [
+    {"id": "service", "label": "Service", "command": ["/opt/team/bin/prepare-service"]}
+  ]
+}
+```
+
 ## First run
 
 1. Open **Agent Pipeline** and choose **New run**. Select a project and describe the task and its acceptance checks.
