@@ -4,9 +4,11 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
-type Template = { id: string; label: string; command: string[] }
-export type ProjectCatalog = { directory: string; templates: { id: string; label: string }[] }
-export type NewProject = { name: string; template: string; requestId: string }
+type Template = { id: string; label: string; command: string[]; interactive?: boolean }
+export type ProjectCatalog = { directory: string; templates: { id: string; label: string; options?: ProjectOption[] }[] }
+export type ProjectOption = { id: string; label: string }
+export type ProjectPreview = { revision: string; lines: string[] }
+export type NewProject = { name: string; template: string; requestId: string; choice?: string; revision?: string }
 export type CreatedProject = { path: string; kind: 'git' | 'folder' }
 const invoke = promisify(execFile)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -30,7 +32,26 @@ async function configuration(home: string): Promise<{directory: string; template
 
 export async function projectCatalog(home = homedir()): Promise<ProjectCatalog> {
   const { directory, templates } = await configuration(home)
-  return { directory, templates: templates.map(({ id, label }) => ({ id, label })) }
+  return { directory, templates: await Promise.all(templates.map(async template => {
+    const {id, label} = template
+    if (!template.interactive) return {id, label}
+    const options = await inspectTemplate(template, ['options'])
+    if (!Array.isArray(options) || options.length > 1000 || !options.every(option => typeof option?.id === 'string' && option.id.length > 0 && typeof option.label === 'string') || new Set(options.map(o => o.id)).size !== options.length) throw new Error('Invalid project template options')
+    return {id, label, options: options.map(({id,label}) => ({id,label}))}
+  })) }
+}
+
+async function inspectTemplate(template: Template, args: string[]) {
+  const result = await invoke(template.command[0], [...template.command.slice(1), ...args], {timeout:30000, maxBuffer:250000})
+  return JSON.parse(result.stdout)
+}
+
+export async function projectPreview(id: string, choice: string, home = homedir()): Promise<ProjectPreview> {
+  const template = (await configuration(home)).templates.find(template => template.id === id && template.interactive)
+  if (!template || typeof choice !== 'string' || !choice || choice.length > 300) throw new Error('Select a template option')
+  const {revision,lines} = await inspectTemplate(template,['preview',choice])
+  if (typeof revision !== 'string' || !revision || revision.length > 256 || !Array.isArray(lines) || !lines.length || !lines.every(s => typeof s === 'string')) throw new Error('Invalid template preview')
+  return {revision,lines}
 }
 
 export async function createProject(input: NewProject, home = homedir()): Promise<CreatedProject> {
@@ -50,14 +71,21 @@ export async function createProject(input: NewProject, home = homedir()): Promis
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     const saved = JSON.parse(await readFile(file, 'utf8'))
-    if (saved.requestId === input.requestId && saved.template === input.template && saved.created && (await lstat(destination)).isDirectory()) return saved.created
+    if (saved.requestId === input.requestId && saved.template === input.template && saved.choice === input.choice && saved.revision === input.revision && saved.created && (await lstat(destination)).isDirectory()) return saved.created
     throw new Error('This project name is already in use. Select the existing project or choose another name.')
   }
   try {
     if (await lstat(destination).then(() => true, error => { if (missing(error)) return false; throw error })) throw new Error('The destination already exists: ' + destination)
     if (template) {
       // Only the host configuration can supply the executable and its arguments.
-      await invoke(template.command[0], [...template.command.slice(1), destination], { cwd: directory, timeout: 80000 })
+      const args = template.command.slice(1)
+      if (template.interactive) {
+        if (!input.choice || !input.revision) throw new Error('Preview the project before creating it')
+        const preview = await projectPreview(template.id,input.choice,home)
+        if (preview.revision !== input.revision) throw new Error('Project inputs changed. Preview again.')
+        args.push('create',input.choice,input.revision)
+      }
+      await invoke(template.command[0], [...args, destination], { cwd: directory, timeout: 80000 })
     } else {
       await mkdir(destination, { mode: 0o700 })
       await mkdir(join(destination, 'pipelines'))

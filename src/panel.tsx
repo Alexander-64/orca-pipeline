@@ -59,6 +59,9 @@ const launchExpanded = atom<boolean | null>(null)
 const emptyHost = atom<string | null>(null)
 const projectForm = atom<'new' | 'existing' | null>(null)
 const projectName = atom('')
+const templateChoice = atom('')
+const templatePreview = atom<import('../packages/core/project-creation').ProjectPreview | null>(null)
+const previewError = atom('')
 const projectTemplate = atom('blank')
 const existingKind = atom('git')
 const catalog = atom<import('../packages/core/project-creation').ProjectCatalog | null>(null)
@@ -782,6 +785,11 @@ function ProjectView() {
   const isPaired = hostId.startsWith('runtime:')
   const candidates = dashboard?.workspaces.filter(w => isPaired ? w.hostId === hostId : !w.hostId?.startsWith('runtime:')) ?? []
   const options = !isPaired && dashboard?.projects?.length ? dashboard.projects.map(p => ({value:p.workspaceId,label:p.name})) : candidates.map(w => ({value:w.id,label:w.name}))
+  const choices = read(catalog)?.templates.find(t => t.id === read(projectTemplate))?.options
+  function resetPreview() {
+    set(templatePreview,null)
+    set(previewError,'')
+  }
   const host = isPaired ? hostId.slice(8) : 'local'
   function addWorkspace(workspace: Workspace) {
     update(data, previous => previous && { ...previous, workspaces: [...previous.workspaces.filter(w => w.id !== workspace.id), workspace] })
@@ -837,7 +845,7 @@ function ProjectView() {
       </Grid>
       <Row gap="sm">
         <Button size="sm" disabled={!dashboard || read(busy)} onPress={() => action(async () => {
-          set(projectForm, 'new'); set(projectName, ''); set(catalog, null); set(projectTemplate, 'blank')
+          set(projectForm, 'new'); set(projectName, ''); set(catalog, null); set(projectTemplate, 'blank'); set(templateChoice,''); resetPreview()
           set(catalog, await plugin.request('projects.catalog', {host}))
         })}>{t("New project")}</Button>
         <Button size="sm" variant="ghost" disabled={!dashboard || read(busy)} onPress={() => {
@@ -850,21 +858,33 @@ function ProjectView() {
           <Input label={t("Project name")} value={read(projectName)} onChange={value => set(projectName,value)} />
           <Select label={t("Project template")} value={read(projectTemplate)}
             options={[{value:'blank',label:t("Empty folder")}, ...(read(catalog)?.templates ?? []).map(p => ({value:p.id,label:p.label}))]}
-            onChange={value => set(projectTemplate,value)} />
+            disabled={read(busy)} onChange={value => { set(projectTemplate,value); set(templateChoice,''); resetPreview() }} />
+          {choices ? <Stack gap="sm">
+            <Select label={t("Goal or input")} value={read(templateChoice)} placeholder={t("Choose a goal")} disabled={read(busy)}
+              options={choices.map(o => ({value:o.id,label:o.label}))} onChange={value => {set(templateChoice,value); resetPreview()}} />
+            <Button size="sm" disabled={read(busy) || !read(templateChoice)} onPress={() => action(async () => {
+              resetPreview()
+              try { set(templatePreview, await plugin.request('projects.preview',{host,template:read(projectTemplate),choice:read(templateChoice)})) }
+              catch (e) { set(previewError,message(e)) }
+            })}>{t("Preview project")}</Button>
+            {read(previewError) ? <Text>{read(previewError)}</Text> : null}
+            {read(templatePreview)?.lines.map(line => <Text size="sm">{line}</Text>)}
+          </Stack> : null}
           {read(catalog) ? <Text muted size="xs">{read(catalog)!.directory + '/' + read(projectName).trim()}</Text> : null}
         </Stack> : <Stack gap="sm">
           <Input label={t("Absolute project path")} value={read(projectName)} onChange={value => set(projectName,value)} />
           <Select label={t("Project type")} value={read(existingKind)} options={[{value:'git',label:'Git'},{value:'folder',label:t("Folder")}]} onChange={value => set(existingKind,value)} />
         </Stack>}
         <Row gap="sm">
-          <Button disabled={read(busy) || !read(projectName).trim() || (read(projectForm) === 'new' && !read(catalog))} onPress={() => action(async () => {
+          <Button disabled={read(busy) || !read(projectName).trim() || (read(projectForm) === 'new' && (!read(catalog) || (!!choices && !read(templatePreview))))} onPress={() => action(async () => {
             const name = read(projectName).trim()
             let workspace: Workspace
             if (read(projectForm) === 'new') {
               const template = read(projectTemplate)
-              const key = JSON.stringify([host,name,template])
+              const selection = choices ? {choice:read(templateChoice),revision:read(templatePreview)!.revision} : {}
+              const key = JSON.stringify([host,name,template,selection])
               if (read(createAttempt)?.key !== key) set(createAttempt,{key,id:'project_' + Date.now() + '_' + Math.random().toString(36).slice(2)})
-              workspace = (await plugin.request('projects.create',{host,project:{name,template,requestId:read(createAttempt)!.id}})).workspace
+              workspace = (await plugin.request('projects.create',{host,project:{name,template,...selection,requestId:read(createAttempt)!.id}})).workspace
               set(createAttempt,null)
             } else {
               workspace = (await plugin.request('projects.register',{host,path:name,kind:read(existingKind) === 'git' ? 'git' : 'folder'})).workspace

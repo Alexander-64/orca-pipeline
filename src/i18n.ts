@@ -2,6 +2,9 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "Goal or input": "Цель или входной пакет",
+  "Choose a goal": "Выберите цель",
+  "Preview project": "Проверить состав проекта",
   "New project": "Новый проект",
   "Add existing project": "Добавить существующий проект",
   "Project on {0}": "Проект на {0}",
