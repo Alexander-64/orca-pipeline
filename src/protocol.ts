@@ -4,7 +4,8 @@ export {}
 
 declare module 'orca' {
   interface PluginRequests {
-    'projects.preview': { input: {host: string; template: string; choice: string}; output: import('../packages/core/project-creation').ProjectPreview }
+    'projects.preview': { input: {host: string; template: string; choice: string; sdd?: import('../packages/core/project-creation').SddInput}; output: import('../packages/core/project-creation').ProjectPreview }
+    'sdd.issue': { input: {query: string}; output: {task: import('../packages/core/project-creation').SddTask} }
     'projects.catalog': { input: {host: string}; output: import('../packages/core/project-creation').ProjectCatalog }
     'projects.create': { input: {host: string; project: import('../packages/core/project-creation').NewProject}; output: {workspace: import('./types').Workspace} }
     'projects.register': { input: {host: string; path: string; kind: 'folder' | 'git'}; output: {workspace: import('./types').Workspace} }

@@ -4,7 +4,7 @@ import type { HistoryQuery } from './types'
 
 export type PanelOperation =
   | { op: 'project-catalog' }
-  | { op: 'project-preview'; template: string; choice: string }
+  | { op: 'project-preview'; template: string; choice: string; sdd?: import('./project-creation').SddInput }
   | { op: 'create-project'; input: import('./project-creation').NewProject }
   | { op: 'files' }
   | { op: 'open'; name: string }

@@ -17,3 +17,7 @@ The host calls the configured executable with its fixed arguments followed by on
 | `create <option-id> <revision> <destination>` | Verify the revision and prepare the new directory, returning exit status zero on success |
 
 The executable validates option IDs, resolves revisions on the host and cleans up its partial work if creation fails. Commands and credentials stay on the host. Plain templates still receive just the destination.
+
+### SDD project catalog
+
+Set both `interactive: true` and `project: true` on a host entry to expose it as a named project. Its `catalog` command returns `options`, `repositories` (id, effective ref and role), `tracks` (flow, fix and cr, each with a track label, filename and YAML source), and `legacyWorkspaces` (absolute paths of existing working copies). Options with a resolved mode can accept tasks. A named package can supply an issueKey. Preview and create receive an additional `--sdd` JSON argument containing mode and optional task. The preview returns the exact scenario filename. Created workspace receipts and registered legacy paths associate saved runs with this project.

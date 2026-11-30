@@ -185,8 +185,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!workspace) throw new Error('Project registered. Refresh the project list on this host.')
     return {workspace}
   }
-  orca.panels.handle('projects.preview', async ({host,template,choice}) => host === 'local' ? projectPreview(template,choice) : remote.call<ProjectPreview>(await hostWorkspace(host), {op:'project-preview',template,choice}))
-  orca.panels.handle('projects.catalog', async ({host}) => host === 'local' ? projectCatalog() : remote.call<ProjectCatalog>(await hostWorkspace(host), {op:'project-catalog'}))
+  orca.panels.handle('projects.preview', async ({host,template,choice,sdd}) => host === 'local'
+    ? projectPreview(template,choice,undefined,sdd)
+    : remote.call<ProjectPreview>(await hostWorkspace(host),{op:'project-preview',template,choice,sdd}))
+  orca.panels.handle('sdd.issue', async ({query}) => {
+    const text = query.trim()
+    let url: URL | undefined
+    const match = /^[A-Z][A-Z0-9]+-\d+$/i.test(text) ? text : (() => {
+      try { url = new URL(text) } catch { return undefined }
+      if (url.protocol !== 'https:' || url.username || url.password) return undefined
+      return url.pathname.match(/\/browse\/([A-Z][A-Z0-9]+-\d+)\/?$/i)?.[1]
+    })()
+    if (!match) throw new Error('Enter a Jira issue key or a link from a connected Jira site.')
+    const key = match.toUpperCase()
+    const {sites} = await client.call(['jira','connection','--environment','local'],10_000)
+    const connections: {id:string; siteUrl:string}[] = Array.isArray(sites) ? sites : []
+    const site = url ? connections.find(connection => {
+      const base = new URL(connection.siteUrl)
+      return url!.origin === base.origin && url!.pathname.startsWith(base.pathname.replace(/\/$/,'') + '/browse/')
+    }) : connections.length === 1 ? connections[0] : undefined
+    if (!site) throw new Error('Use a full link from a Jira site connected in Orca.')
+    const issue = await client.call(['jira','issue',key,'--site',site.id,'--environment','local'],15_000)
+    if (issue.key !== key || typeof issue.title !== 'string' || !issue.title.trim()) throw new Error('Jira returned an incomplete issue.')
+    const description = typeof issue.description === 'string' ? issue.description : ''
+    if (description.length > 12_000) throw new Error('This Jira description is too long. Enter the task and acceptance criteria in the SDD form.')
+    return {task:{title:issue.title,description,url:site.siteUrl.replace(/\/$/,'') + '/browse/' + key}}
+  })
+  orca.panels.handle('projects.catalog', async ({host}) => {
+    const catalog = host === 'local' ? await projectCatalog() : await remote.call<ProjectCatalog>(await hostWorkspace(host),{op:'project-catalog'})
+    const rows = host === 'local' ? (await workspaces()).filter(w => !paired(w)) : remote.projects.get(host) ?? []
+    const ids = new Map(rows.map(w => [w.path,w.id]))
+    for (const item of catalog.templates) {
+      if (item.profile?.recentRuns) item.profile.recentRuns = item.profile.recentRuns.flatMap(run => {
+        const workspaceId = ids.get(run.workspaceId)
+        return workspaceId ? [{...run,workspaceId}] : []
+      })
+    }
+    return catalog
+  })
   orca.panels.handle('projects.create', async ({host,project}) => {
     const created = host === 'local' ? await createProject(project) : await remote.call<CreatedProject>(await hostWorkspace(host), {op:'create-project', input:project})
     return registerProject(host, created)
@@ -205,12 +241,23 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('history.list', async query => {
     await initialize(true)
     const limit = 25
+    let allowed: Set<string> | undefined
+    if (query.projectId) {
+      const host = query.host
+      if (!host) throw new Error('Choose a project host')
+      const catalog = host === 'local' ? await projectCatalog() : await remote.call<ProjectCatalog>(await hostWorkspace(host), {op:'project-catalog'})
+      const profile = catalog.templates.find(item => item.id === query.projectId)?.profile
+      if (!profile) throw new Error('Unknown SDD project')
+      const paths = new Set(profile.historyPaths)
+      allowed = new Set((await workspaces()).filter(w => (host === 'local' ? !paired(w) : w.hostId === 'runtime:' + host)
+        && paths.has(w.path)).map(w => w.id))
+    }
     const own = coordinator.list().map(run => ({ id: run.id, name: run.scenario.name, createdAt: run.createdAt,
       status: run.status, workspaceId: run.sourceWorkspaceId ?? run.workspaceId, controller: 'plugin' as const }))
-      .filter(run => (!query.workspaceId || run.workspaceId === query.workspaceId) && (!query.status || run.status === query.status)
+      .filter(run => (!allowed || allowed.has(run.workspaceId)) && (!query.workspaceId || run.workspaceId === query.workspaceId) && (!query.status || run.status === query.status)
         && (!query.search || (run.name + ' ' + run.id).toLowerCase().includes(query.search.toLowerCase()))
         && (!query.before || run.createdAt < query.before.createdAt || run.createdAt === query.before.createdAt && run.id < query.before.id))
-    const projects = (await workspaces()).filter(workspace => query.workspaceId ? workspace.id === query.workspaceId : !paired(workspace))
+    const projects = (await workspaces()).filter(workspace => allowed ? allowed.has(workspace.id) : query.workspaceId ? workspace.id === query.workspaceId : !paired(workspace))
     const pages = await Promise.all(projects.map(workspace => terminalBridge.page(workspace, query, limit + 1)))
     const unique = [...new Map([...pages.flat(), ...own].map(row => [row.id, row])).values()]
     unique.sort((a,b) => a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1)

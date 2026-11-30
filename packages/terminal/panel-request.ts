@@ -17,7 +17,7 @@ export async function panelRequest(path: string, token: string, payload: string,
     const op = input.operation
     const workspace: Workspace = { id: path, name: path, kind: 'folder', branch: null, path, hostId: 'local' }
     switch (op.op) {
-      case 'project-preview': return projectPreview(op.template,op.choice)
+      case 'project-preview': return projectPreview(op.template,op.choice,undefined,op.sdd)
       case 'project-catalog': return projectCatalog()
       case 'create-project': return createProject(op.input)
       case 'files': return listScenarios(workspace)

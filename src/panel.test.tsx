@@ -459,3 +459,86 @@ test('creates a project on the chosen host and selects its workspace', async () 
   assert.deepEqual(view.errors,[])
   await view.unmount()
 })
+
+test('opens the actual SDD graph for review before launching the edited YAML on the same host', async () => {
+  const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/sdd',hostId:'runtime:example',path:'/projects/sdd'}
+  const source = `name: price-acceptance
+objective: Reproduce price acceptance
+steps:
+  - id: inspect
+    title: Inspect the inputs
+    agent: cline
+    spec: Inspect the price units
+    acceptance: [git diff --check]
+  - id: verify
+    title: Verify the result
+    agent: cline
+    spec: Reconcile the price totals
+    needs: [inspect]
+    acceptance: [git diff --check]
+`
+  const track = (id: string, label: string) => ({track:label,filename:id+'.yaml',source:source.replace('Inspect the inputs','Inspect '+id)})
+  const edited = source.replace('Reconcile the price totals','Reconcile all price totals')
+  const calls: string[] = []
+  const view = await mount(panel,{host:mockHost({requests:{
+    'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}]}),
+    'projects.catalog': () => ({directory:'/projects',templates:[{id:'product',label:'Example suite',profile:{
+      tracks:{flow:track('flow','A'),fix:track('fix','B'),cr:track('cr','C')},
+      repositories:[{id:'sample-service',role:'service',ref:'stable'}],historyPaths:[]
+    },options:[
+      {id:'profile/acceptance',label:'APP-41 · Acceptance',issueKey:'APP-41',mode:'flow'},
+      {id:'goal/inference',label:'Inference',mode:'flow'}
+    ]}]}),
+    'history.list': query => { assert.equal(query.projectId,'product'); return {rows:[],more:false} },
+    'projects.preview': ({host,choice,sdd}) => {
+      assert.equal(host,'example')
+      assert.equal(choice,'profile/acceptance')
+      assert.deepEqual(sdd,{mode:'flow'})
+      calls.push('preview')
+      return {revision:'verified',scenario:'price-acceptance.yaml',lines:['sample-service']}
+    },
+    'projects.create': ({project}) => {
+      assert.equal(project.revision,'verified')
+      calls.push('create')
+      return {workspace}
+    },
+    'scenario.open': input => {
+      assert.deepEqual(input,{workspaceId:workspace.id,name:'price-acceptance.yaml'})
+      calls.push('open')
+      return {source}
+    },
+    'run.start-local': input => {
+      assert.equal(input.workspaceId,workspace.id)
+      assert.equal(input.source,edited)
+      calls.push('launch')
+      return {run:{...demoRun,workspaceId:workspace.id}}
+    }
+  }})})
+  try {
+    await view.settled()
+    assert.equal(view.valueOf({label:'Project'}),'product')
+    await view.select({label:'Pipeline stage'},'steps')
+    await view.select({label:'Pipeline template'},'fix')
+    assert.equal(view.valueOf({label:'Pipeline step'}),'inspect')
+    await view.select({label:'Pipeline step'},'verify')
+    await view.select({label:'Pipeline template'},'cr')
+    await view.select({label:'Pipeline template'},'flow')
+    await view.press({text:'Back: project and task'})
+    await view.type({label:'Task'},'APP-41')
+    await view.select({label:'Pipeline stage'},'monitor')
+    assert.equal(view.valueOf({label:'Pipeline stage'}),'project')
+    await view.press({text:'Review steps'})
+    assert.equal(view.valueOf({label:'Pipeline stage'}),'steps')
+    assert.equal(view.valueOf({label:'Scenario YAML'}),source)
+    assert.deepEqual(calls,['preview','create','open'])
+    await view.select({label:'Pipeline step'},'verify')
+    await view.type({label:'Scenario YAML'},edited,{replace:true})
+    await view.press({text:'Back: project and task'})
+    await view.press({text:'Review steps'})
+    assert.equal(view.valueOf({label:'Scenario YAML'}),edited)
+    await view.press({text:'Next: launch'})
+    await view.press({text:'Start on selected host'})
+    assert.deepEqual(calls,['preview','create','open','launch'])
+    assert.deepEqual(view.errors,[])
+  } finally { await view.unmount() }
+})
