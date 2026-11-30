@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { head, reviewChanges } from '../packages/runtime/worktree-review'
-import { createProject, projectCatalog, type CreatedProject, type ProjectCatalog } from '../packages/core/project-creation'
+import { createProject, projectCatalog, projectPreview, type ProjectPreview, type CreatedProject, type ProjectCatalog } from '../packages/core/project-creation'
 import { isAbsolute, win32 } from 'node:path'
 import { projectOptions } from './projects'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -150,6 +150,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!workspace) throw new Error('Project registered. Refresh the project list on this host.')
     return {workspace}
   }
+  orca.panels.handle('projects.preview', async ({host,template,choice}) => host === 'local' ? projectPreview(template,choice) : remote.call<ProjectPreview>(await hostWorkspace(host), {op:'project-preview',template,choice}))
   orca.panels.handle('projects.catalog', async ({host}) => host === 'local' ? projectCatalog() : remote.call<ProjectCatalog>(await hostWorkspace(host), {op:'project-catalog'}))
   orca.panels.handle('projects.create', async ({host,project}) => {
     const created = host === 'local' ? await createProject(project) : await remote.call<CreatedProject>(await hostWorkspace(host), {op:'create-project', input:project})
