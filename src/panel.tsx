@@ -158,7 +158,7 @@ function requestedCatalogHost(dashboard = read(data)) {
   if (paired) return paired
   const hostId = dashboard?.workspaces.find(item => item.id === workspace)?.hostId
   if (hostId?.startsWith('runtime:')) return hostId.slice(8)
-  return dashboard ? dashboard.hosts?.[0]?.id ?? 'local' : read(lastCatalogHost)?.id
+  return 'local'
 }
 
 async function loadSddCatalog(host: string) {
@@ -282,19 +282,28 @@ function PlannerSummary() {
 }
 
 let dashboardRevision = 0
-async function refresh(selected?: string, reloadCatalog = false): Promise<void> {
+async function refresh(selected?: string, reloadCatalog = false, restoreWorkspaceDraft = false): Promise<void> {
   const id = selected ?? read(workspaceId)
   const revision = ++dashboardRevision
   const current = () => revision === dashboardRevision && id === read(workspaceId)
   try {
-    const answer = await plugin.request('dashboard.get', { ...(id ? { workspaceId: id } : {}), ...(read(runId) && read(runMode) !== 'new' ? { selectedRunId: read(runId) } : {}) })
+    const host = requestedCatalogHost()
+    const answer = await plugin.request('dashboard.get', { ...(id ? { workspaceId: id } : {host}), ...(read(runId) && read(runMode) !== 'new' ? { selectedRunId: read(runId) } : {}) })
     if (!current()) return
     set(data, answer)
-    if (!id && !read(emptyHost) && answer.workspaces[0]) set(workspaceId, answer.workspaces[0].id)
+    if (!id) {
+      const first = answer.workspaces.find(w => host === 'local' ? !w.hostId?.startsWith('runtime:') : w.hostId === 'runtime:' + host)
+      if (first) {
+        set(workspaceId,first.id)
+        if (restoreWorkspaceDraft) {
+          syncDraft(read(projectDrafts)[first.id] ?? defaultScenario(read(language)))
+          set(separateWorkspace,supportsSeparateWorkspace(first))
+        }
+      }
+    }
     set(error, null)
     const latest = answer.plans?.at(-1)
     if (latest) receivePlan(latest)
-    const host = requestedCatalogHost(answer)!
     if (reloadCatalog || read(sddCatalog)?.host !== host) await loadSddCatalog(host)
   } catch (value) {
     if (!current()) return
@@ -1050,11 +1059,7 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
           {product.profile ? <KeyValue items={product.profile.repositories.map(repo => ({label:repo.id,value:repo.ref + ' · ' + repo.role}))} /> : null}
           {read(data)?.hosts?.length ? <Select label={t("Host")} value={host}
             options={[{value:'local',label:t("This machine")}, ...(read(data)?.hosts ?? []).map(h => ({value:h.id,label:h.name}))]}
-            onChange={value => action(async () => {
-              set(emptyHost,value === 'local' ? value : 'runtime:' + value)
-              set(workspaceId,''); set(sddAttempt,null); changeQuery('')
-              await refresh('')
-            })} /> : null}
+            onChange={switchProjectHost} /> : null}
           {packages.length ? <Select label={t("Prepared package")} value={matched?.id ?? ''}
             placeholder={t("Choose a package")} disabled={read(busy)}
             options={packages.map(option => ({value:option.id,label:option.label}))}
@@ -1082,6 +1087,20 @@ function navigateStage(value: string) {
     return
   }
   set(stage,value)
+}
+
+function switchProjectHost(value: string) {
+  ++sddCatalogRevision
+  sddCatalogLoading = ''
+  set(sddCatalog,null); set(catalogFailure,null)
+  set(emptyHost,value === 'local' ? value : 'runtime:' + value)
+  set(workspaceId,''); set(runId,''); set(runMode,'new'); set(stage,'project')
+  set(projectForm,null); set(projectName,''); set(catalog,null); set(templatePreview,null)
+  set(sddAttempt,null); set(sddIssue,null); set(sddQuery,''); set(sddScope,'')
+  set(fileName,''); set(fileNames,null); set(openedFile,null); set(plan,null)
+  set(error,null); set(data,null); set(template,'custom')
+  syncDraft(defaultScenario(read(language)))
+  return refresh('',true,true)
 }
 
 function ProjectView() {
@@ -1115,13 +1134,7 @@ function ProjectView() {
       <Grid minItemWidth="sm" gap="sm">
         {dashboard?.hosts?.length ? <Select label={t("Host")} value={isPaired ? hostId.slice(8) : 'local'}
           options={[{value:'local',label:t("This machine")}, ...dashboard.hosts.map(h => ({value:h.id,label:h.name}))]}
-          disabled={read(busy)} onChange={value => action(async () => {
-            const rows = value === 'local' ? dashboard.workspaces.filter(w => !w.hostId?.startsWith('runtime:')) : (await plugin.request('hosts.projects',{id:value})).workspaces
-            set(projectForm, null); set(catalog, null); set(projectName, '')
-            set(emptyHost, value === 'local' ? 'local' : 'runtime:' + value)
-            if (rows.length) addWorkspace(rows[0])
-            choose(rows[0]?.id ?? '')
-          })} /> : null}
+          disabled={read(busy)} onChange={switchProjectHost} /> : null}
         <Select
           label={t("Project")}
           value={read(workspaceId)}
@@ -1827,19 +1840,20 @@ function CatalogNotice({host}: {host?: string}) {
     ?? (remembered?.id === host ? remembered?.name : host)
   const failure = read(catalogFailure)
   const detail = failure && failure.host === host ? failure.detail : read(error)
-  return <Card title={detail ? t("Project catalog unavailable") : t("Loading project catalog…")} description={name}>
-    {detail ? <Stack gap="sm">
-      <Text>{t("Check the connection to the host, then retry to load its projects and pipelines.")}</Text>
-      <Collapsible title={t("Technical error details")}><Text size="xs">{detail}</Text></Collapsible>
-      <Button icon="refresh" disabled={read(busy)} onPress={() => action(() => refresh(undefined,true))}>{t("Retry")}</Button>
-      {dashboard?.hosts?.length ? <Select label={t("Host")} value={host ?? 'local'}
-        options={[{value:'local',label:t("This machine")}, ...dashboard.hosts.map(h => ({value:h.id,label:h.name}))]}
-        onChange={value => {
-          set(emptyHost,value === 'local' ? value : 'runtime:' + value)
-          set(workspaceId,''); set(sddAttempt,null); set(sddIssue,null)
-          void refresh('')
-        }} /> : null}
-    </Stack> : null}
+  const hosts = dashboard?.hosts ?? []
+  const options = [{value:'local',label:t("This machine")}, ...hosts.map(h => ({value:h.id,label:h.name}))]
+  if (host && !options.some(option => option.value === host)) {
+    options.push({value:host,label:name === host ? t("Paired host") : name ?? t("Paired host")})
+  }
+  return <Card title={detail ? t("Project catalog unavailable") : t("Loading project catalog…")}>
+    <Stack gap="sm">
+      {options.length > 1 ? <Select label={t("Host")} value={host ?? 'local'} options={options} onChange={switchProjectHost} /> : null}
+      {detail ? <>
+        <Text>{t("Check the connection to the host, then retry to load its projects and pipelines.")}</Text>
+        <Collapsible title={t("Technical error details")}><Text size="xs">{detail}</Text></Collapsible>
+        <Button icon="refresh" disabled={read(busy)} onPress={() => action(() => refresh(undefined,true))}>{t("Retry")}</Button>
+      </> : null}
+    </Stack>
   </Card>
 }
 

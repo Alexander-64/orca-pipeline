@@ -442,7 +442,7 @@ test('creates a project on the chosen host and selects its workspace', async () 
   const host = mockHost({requests:{
     'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}],workspaces:[...demoDashboard.workspaces,...(created?[workspace]:[])]}),
     'hosts.projects': () => ({workspaces:[]}),
-    'projects.catalog': ({host}) => {assert.equal(host,'example');return {directory:'/projects',templates:[{id:'sample',label:'Sample'}]}},
+    'projects.catalog': ({host}) => ({directory:'/projects',templates:host === 'example' ? [{id:'sample',label:'Sample'}] : []}),
     'projects.create': ({host,project}) => {
       assert.equal(host,'example'); assert.equal(project.template,'sample'); assert.equal(project.name,'New')
       created=true; return {workspace}
@@ -490,6 +490,39 @@ test('retries the paired project catalog after restart without exposing executio
   } finally { await view.unmount() }
 })
 
+test('opens locally by default and switches back to local after a saved VM fails on startup', async () => {
+  const local = demoDashboard.workspaces[0]
+  const vm = {...local,id:'runtime:example/attempt',hostId:'runtime:example'}
+  for (const restoreVm of [false,true]) {
+    const catalogs: string[] = []
+    const requests: string[] = []
+    const view = await mount(panel,{persisted:{plugin:{
+      'pipeline.workspace':restoreVm ? vm.id : '',
+      'pipeline.catalog-host':{id:'example',name:'Example host'},
+      'pipeline.run-mode':'new'
+    }},host:mockHost({requests:{
+      'dashboard.get': ({workspaceId,host}) => {
+        requests.push(workspaceId ?? host ?? '')
+        if (workspaceId === vm.id) throw new Error('VM offline')
+        return {...demoDashboard,hosts:[{id:'example',name:'Example host'}],workspaces:[vm,local]}
+      },
+      'projects.catalog': ({host}) => {catalogs.push(host);return {directory:'/projects',templates:[]}}
+    }})})
+    try {
+      await view.settled()
+      if (restoreVm) {
+        assert.match(JSON.stringify(view.tree()),/Project catalog unavailable/)
+        await view.select({label:'Host'},'local')
+        await view.settled()
+      }
+      assert.equal(view.valueOf({label:'Host'}),'local')
+      assert.equal(view.valueOf({label:'Project'}),local.id)
+      assert.deepEqual(catalogs,['local'])
+      assert.deepEqual(requests,restoreVm ? [vm.id,'local'] : ['local'])
+    } finally { await view.unmount() }
+  }
+})
+
 test('opens the actual SDD graph for review before launching the edited YAML on the same host', async () => {
   const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/sdd',hostId:'runtime:example',path:'/projects/sdd'}
   const source = `name: price-acceptance
@@ -510,7 +543,7 @@ steps:
   const track = (id: string, label: string) => ({track:label,filename:id+'.yaml',source:source.replace('Inspect the inputs','Inspect '+id)})
   const edited = source.replace('Reconcile the price totals','Reconcile all price totals')
   const calls: string[] = []
-  const view = await mount(panel,{host:mockHost({requests:{
+  const view = await mount(panel,{persisted:{plugin:{'pipeline.selected-host':'runtime:example'}},host:mockHost({requests:{
     'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}]}),
     'projects.catalog': () => ({directory:'/projects',templates:[{id:'product',label:'Example suite',profile:{
       tracks:{flow:track('flow','A'),fix:track('fix','B'),cr:track('cr','C')},
@@ -583,7 +616,7 @@ test('keeps edits to a track template when binding a free-text task', async () =
   const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/copy',hostId:'runtime:example'}
   const source = 'name: development\nobjective: Template objective\nsteps:\n- id: build\n  title: Design\n  agent: cline\n  spec: Draft the design\n  acceptance: [git diff --check]\n'
   const track = {track:'A',filename:'development.yaml',source}
-  const view = await mount(panel,{host:mockHost({requests:{
+  const view = await mount(panel,{persisted:{plugin:{'pipeline.selected-host':'runtime:example'}},host:mockHost({requests:{
     'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}]}),
     'projects.catalog': () => ({directory:'/projects',templates:[{id:'suite',label:'Suite',profile:{
       tracks:{flow:track,fix:{...track,track:'B'},cr:{...track,track:'C'}},repositories:[],historyPaths:[]

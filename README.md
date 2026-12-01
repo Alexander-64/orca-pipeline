@@ -12,7 +12,7 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 
 Select the project, pipeline template and task on **Project**. **Launch settings** lists repository roles and branches. **Review steps** opens the exact YAML prepared for the task. Select any step in the graph or in **Pipeline step**, edit its instructions or dependencies, then use **Launch**. **Browse all runs** shows this project's history across its working copies. For the host configuration see the [template command contract](README.en.md).
 
-If the paired host is offline, the panel shows **Project catalog unavailable**. Reconnect to the host and click **Retry** to reopen its projects, pipelines and run history.
+The first launch uses **This machine**. To work locally while a saved host is offline, select **Host → This machine** on the catalog screen. If the paired host is offline, the panel shows **Project catalog unavailable**. Reconnect to the host and click **Retry** to reopen its projects, pipelines and run history.
 
 ## Create a project
 

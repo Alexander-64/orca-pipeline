@@ -99,7 +99,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     pollingTimer = setInterval(() => {
       if (!recovering) for (const run of coordinator.list()) {
         if (isBlocked(run.id)) continue
-        if (run.status === 'running' || run.status === 'paused' || run.status === 'failed' && Object.values(run.tasks).some(task => task.attempts.at(-1)?.status === 'running')) void coordinator.tick(run.id)
+        if (run.status === 'running' || run.status === 'paused' || run.status === 'failed' && Object.values(run.tasks).some(task => task.attempts.at(-1)?.status === 'running')) void coordinator.tick(run.id).catch(error => orca.log(`Run polling: ${message(error)}`))
       }
       for (const plan of planner.list()) void planner.tick(plan.id)
       void terminalBridge.poll().then(runs => { for (const run of runs) orca.panels.post('run.changed', { run: json(panelRun(run)) }) }).catch(error => orca.log(`Terminal pipeline: ${message(error)}`))
@@ -114,9 +114,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // The picker is a preview. Complete history stays in the paged history endpoint.
   // Reserve space for the selected run even if it falls outside the most recent page.
-  const dashboard = async (workspaceId?: string, selectedRunId?: string): Promise<Dashboard> => {
+  const dashboard = async (workspaceId?: string, selectedRunId?: string, host?: string): Promise<Dashboard> => {
     const available = await workspaces()
-    const selected = available.find((workspace) => workspace.id === workspaceId) ?? available[0]
+    const selected = available.find((workspace) => workspace.id === workspaceId) ?? available.find(w => host === undefined || (host === 'local' ? !paired(w) : w.hostId === 'runtime:' + host))
     let beads: Bead[] = []
     let beadsError: string | undefined
     if (selected && !paired(selected) && beadsEnabled) {
@@ -232,11 +232,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return registerProject(host, {path,kind})
   })
   orca.panels.handle('hosts.projects', async ({ id }) => ({ workspaces: await remote.select(id) }))
-  orca.panels.handle('dashboard.get', async ({ workspaceId, selectedRunId }) => {
+  orca.panels.handle('dashboard.get', async ({ workspaceId, selectedRunId, host }) => {
     await initialize(true)
-    const host = workspaceId?.match(/^runtime:([^/]+)\//)?.[1]
-    if (host && !remote.projects.has(host)) await remote.select(host)
-    return dashboard(workspaceId, selectedRunId)
+    const target = workspaceId?.match(/^runtime:([^/]+)\//)?.[1] ?? host
+    if (target && target !== 'local' && !remote.projects.has(target)) await remote.select(target)
+    return dashboard(workspaceId, selectedRunId, target)
   })
   orca.panels.handle('history.list', async query => {
     await initialize(true)

@@ -2,6 +2,7 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "Paired host": "Подключённый хост",
   "Retry": "Повторить",
   "Project catalog unavailable": "Каталог проектов недоступен",
   "Loading project catalog…": "Загрузка каталога проектов…",

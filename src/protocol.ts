@@ -10,7 +10,7 @@ declare module 'orca' {
     'projects.create': { input: {host: string; project: import('../packages/core/project-creation').NewProject}; output: {workspace: import('./types').Workspace} }
     'projects.register': { input: {host: string; path: string; kind: 'folder' | 'git'}; output: {workspace: import('./types').Workspace} }
     'hosts.projects': { input: {id: string}; output: {workspaces: import('./types').Workspace[]} }
-    'dashboard.get': { input: { workspaceId?: string; selectedRunId?: string }; output: Dashboard }
+    'dashboard.get': { input: { host?: string; workspaceId?: string; selectedRunId?: string }; output: Dashboard }
     'history.list': { input: import('./types').HistoryQuery; output: { rows: import('./types').RunSummary[]; more: boolean } }
     'history.open': { input: { workspaceId: string; id: string }; output: { run: PipelineRun } }
     'editor.open': { input: { workspaceId: string; source: string }; output: { path: string } }
