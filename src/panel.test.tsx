@@ -460,6 +460,36 @@ test('creates a project on the chosen host and selects its workspace', async () 
   await view.unmount()
 })
 
+test('retries the paired project catalog after restart without exposing execution workspaces', async () => {
+  const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/attempt',name:'Old test copy',hostId:'runtime:example'}
+  let dashboardOnline = false
+  let catalogOnline = false
+  const host = mockHost({requests:{
+    'dashboard.get': () => {
+      if (!dashboardOnline) throw new Error('Host offline')
+      return {...demoDashboard,hosts:[{id:'example',name:'Example host'}],workspaces:[workspace]}
+    },
+    'projects.catalog': () => {
+      if (!catalogOnline) throw new Error('Catalog offline')
+      return {directory:'/projects',templates:[{id:'suite',label:'Example suite',options:[{id:'task',label:'Task',mode:'flow'}]}]}
+    }
+  }})
+  const view = await mount(panel,{host,persisted:{plugin:{'pipeline.workspace':workspace.id,'pipeline.stage':'monitor','pipeline.run-mode':'new'}}})
+  try {
+    await view.settled()
+    for (const recoverDashboard of [true,false]) {
+      assert.match(JSON.stringify(view.tree()),/Project catalog unavailable/)
+      assert.ok(!/Old test copy|Browse all runs|Start run/.test(JSON.stringify(view.tree())))
+      if (recoverDashboard) dashboardOnline = true
+      else catalogOnline = true
+      await view.press({text:'Retry'})
+      await view.settled()
+    }
+    await view.press({text:'New run'})
+    assert.equal(view.valueOf({label:'Project'}),'suite')
+  } finally { await view.unmount() }
+})
+
 test('opens the actual SDD graph for review before launching the edited YAML on the same host', async () => {
   const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/sdd',hostId:'runtime:example',path:'/projects/sdd'}
   const source = `name: price-acceptance

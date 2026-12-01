@@ -2,6 +2,10 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "Retry": "Повторить",
+  "Project catalog unavailable": "Каталог проектов недоступен",
+  "Loading project catalog…": "Загрузка каталога проектов…",
+  "Check the connection to the host, then retry to load its projects and pipelines.": "Проверьте соединение с хостом и повторите загрузку проектов и пайплайнов.",
   "Pipeline template": "Шаблон пайплайна",
   "Continue in this working copy": "Продолжить в этой рабочей копии",
   "Pipeline step": "Шаг пайплайна",

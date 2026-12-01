@@ -57,7 +57,7 @@ const diagnosis = (raw?: string | null) => diagnosticText(read(language), raw)
 
 const tab = atom('pipeline.tab', 'scenario', { persist: 'plugin' })
 const launchExpanded = atom<boolean | null>(null)
-const emptyHost = atom<string | null>(null)
+const emptyHost = atom<string | null>('pipeline.selected-host',null,{persist:'plugin'})
 const projectForm = atom<'new' | 'existing' | null>(null)
 const projectName = atom('')
 const templateChoice = atom('')
@@ -120,6 +120,8 @@ const sddScope = atom('pipeline.sdd-scope','',{persist:'plugin'})
 const sddIssue = atom<{ query: string; task: SddTask } | null>(null)
 const sddPending = atom('pipeline.sdd-pending',false,{persist:'plugin'})
 const sddAttempt = atom<{key: string; id: string; preview?: ProjectPreview; workspace?: Workspace; opened?: boolean} | null>('pipeline.sdd-attempt',null,{persist:'plugin'})
+const catalogFailure = atom<{ host: string; detail: string } | null>(null)
+const lastCatalogHost = atom<{ id: string; name: string } | null>('pipeline.catalog-host',null,{persist:'plugin'})
 let sddCatalogRevision = 0
 let sddCatalogLoading = ''
 
@@ -138,7 +140,7 @@ function sddProjects(catalog: ProjectCatalog) {
 
 function selectedProject() {
   const catalog = read(sddCatalog)
-  if (!catalog) return
+  if (!catalog || catalog.host !== requestedCatalogHost()) return
   const projects = sddProjects(catalog.catalog)
   return projects.find(item => item.id === read(sddProduct)) ?? projects[0]
 }
@@ -148,19 +150,34 @@ function reviewedProject() {
   return attempt?.opened && attempt.workspace?.id === read(workspaceId) && !read(sddPending)
 }
 
+function requestedCatalogHost(dashboard = read(data)) {
+  const choice = read(emptyHost)
+  if (choice) return choice.replace(/^runtime:/,'')
+  const workspace = read(workspaceId)
+  const paired = workspace.match(/^runtime:([^/]+)\//)?.[1]
+  if (paired) return paired
+  const hostId = dashboard?.workspaces.find(item => item.id === workspace)?.hostId
+  if (hostId?.startsWith('runtime:')) return hostId.slice(8)
+  return dashboard ? dashboard.hosts?.[0]?.id ?? 'local' : read(lastCatalogHost)?.id
+}
+
 async function loadSddCatalog(host: string) {
   if (sddCatalogLoading === host) return
   const revision = ++sddCatalogRevision
   sddCatalogLoading = host
+  set(catalogFailure,null)
   try {
     const catalog = await plugin.request('projects.catalog', {host}, {timeoutMs:30_000})
     if (revision === sddCatalogRevision) {
       set(sddCatalog, {host,catalog})
+      const name = read(data)?.hosts?.find(item => item.id === host)?.name ?? host
+      set(lastCatalogHost, {id:host,name})
       set(projectHistory,selectedProject()?.profile?.recentRuns ?? [])
     }
   } catch (error) {
     if (revision === sddCatalogRevision) {
       set(sddCatalog,null)
+      set(catalogFailure,{host,detail:message(error)})
       console.warn('SDD catalog could not be loaded', message(error))
     }
   } finally {
@@ -277,12 +294,17 @@ async function refresh(selected?: string, reloadCatalog = false): Promise<void> 
     set(error, null)
     const latest = answer.plans?.at(-1)
     if (latest) receivePlan(latest)
-    const selectedHost = read(emptyHost) ?? answer.workspaces.find(workspace => workspace.id === id)?.hostId
-    const host = selectedHost?.startsWith('runtime:') ? selectedHost.slice(8)
-      : read(emptyHost) === 'local' ? 'local' : answer.hosts?.[0]?.id ?? 'local'
+    const host = requestedCatalogHost(answer)!
     if (reloadCatalog || read(sddCatalog)?.host !== host) await loadSddCatalog(host)
   } catch (value) {
-    if (current()) set(error, message(value))
+    if (!current()) return
+    const host = requestedCatalogHost()
+    if (host && host !== 'local') {
+      ++sddCatalogRevision
+      sddCatalogLoading = ''
+      set(sddCatalog,null)
+      set(catalogFailure,{host,detail:message(value)})
+    } else set(error, message(value))
   }
 }
 
@@ -1078,7 +1100,6 @@ function ProjectView() {
     update(data, previous => previous && { ...previous, workspaces: [...previous.workspaces.filter(w => w.id !== workspace.id), workspace] })
   }
   function choose(value: string) {
-    if (value) set(emptyHost, null)
     set(workspaceId, value)
     set(fileName, ''); set(fileNames, null); set(openedFile, null); set(fileStatus, '')
     update(data, previous => previous ? { ...previous, runs: [], beads: [], plans: [], beadsError: undefined, metrics: metricsForRuns([]) } : null)
@@ -1211,7 +1232,7 @@ function ProjectView() {
       </Row>
   </Stack>
   const sdd = read(sddCatalog)
-  return sdd && sddProjects(sdd.catalog).length
+  return sdd && sdd.host === requestedCatalogHost() && sddProjects(sdd.catalog).length
     ? <SddProjectForm host={sdd.host} catalog={sdd.catalog} />
     : advanced
 }
@@ -1799,7 +1820,32 @@ export function setup(ctx: PanelContext): void {
   void refresh(undefined,true)
 }
 
+function CatalogNotice({host}: {host?: string}) {
+  const dashboard = read(data)
+  const remembered = read(lastCatalogHost)
+  const name = dashboard?.hosts?.find(item => item.id === host)?.name
+    ?? (remembered?.id === host ? remembered?.name : host)
+  const failure = read(catalogFailure)
+  const detail = failure && failure.host === host ? failure.detail : read(error)
+  return <Card title={detail ? t("Project catalog unavailable") : t("Loading project catalog…")} description={name}>
+    {detail ? <Stack gap="sm">
+      <Text>{t("Check the connection to the host, then retry to load its projects and pipelines.")}</Text>
+      <Collapsible title={t("Technical error details")}><Text size="xs">{detail}</Text></Collapsible>
+      <Button icon="refresh" disabled={read(busy)} onPress={() => action(() => refresh(undefined,true))}>{t("Retry")}</Button>
+      {dashboard?.hosts?.length ? <Select label={t("Host")} value={host ?? 'local'}
+        options={[{value:'local',label:t("This machine")}, ...dashboard.hosts.map(h => ({value:h.id,label:h.name}))]}
+        onChange={value => {
+          set(emptyHost,value === 'local' ? value : 'runtime:' + value)
+          set(workspaceId,''); set(sddAttempt,null); set(sddIssue,null)
+          void refresh('')
+        }} /> : null}
+    </Stack> : null}
+  </Card>
+}
+
 export default function Panel() {
+  const host = requestedCatalogHost()
+  const waitingForCatalog = !read(data) || (!!host && host !== 'local' && read(sddCatalog)?.host !== host)
   const resultRun = viewingRun() ? selectedRun() : undefined
   return (
     <Stack gap="md">
@@ -1815,6 +1861,7 @@ export default function Panel() {
         <Button size="sm" variant="ghost" disabled={read(busy)} onPress={() => refresh(undefined,true)}>{t("Refresh data")}</Button>
         {read(busy) ? <Badge tone="accent">{t("Working…")}</Badge> : null}
       </Row>
+      {waitingForCatalog ? <CatalogNotice host={host} /> : <>
       <RunPicker />
       {read(error) ? <Callout tone="danger" title={t("Action failed")}><Stack gap="sm"><Text>{/unconfirmed receipt|launch outcome/i.test(read(error)!) ? recoveryExplanation(selectedRun()) : diagnosis(read(error))}</Text><Collapsible title={t("Technical error details")}><Text size="xs">{read(error)}</Text></Collapsible></Stack></Callout> : null}
       <RecoveryPanel />
@@ -1826,7 +1873,7 @@ export default function Panel() {
         <Tab value="metrics" label={t("Metrics")}><MetricsView /></Tab>
         <Tab value="beads" label={t("Tasks")}><TasksView /></Tab>
       </Tabs>
-      {read(busy) ? null : null}
+      </>}
     </Stack>
   )
 }
