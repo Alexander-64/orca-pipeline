@@ -73,14 +73,23 @@ export class RunStore {
     // Cursor includes the ID because independent runs can share a creation timestamp.
     const rows = this.db.prepare(`
       SELECT substr(key,5) AS id, json_extract(value,'$.createdAt') AS createdAt,
-             json_extract(value,'$.scenario.name') AS name, json_extract(value,'$.status') AS status
+             json_extract(value,'$.scenario.name') AS name, json_extract(value,'$.status') AS status,
+             json_extract(value,'$.updatedAt') AS updatedAt, json_array_length(value,'$.scenario.steps') AS total,
+             (SELECT count(*) FROM json_each(records.value,'$.tasks') task
+                WHERE json_extract(task.value,'$.status') = 'done'
+                  AND task.key IN (SELECT json_extract(s.value,'$.id') FROM json_each(records.value,'$.scenario.steps') s)) AS passed,
+             EXISTS(SELECT 1 FROM json_each(records.value,'$.tasks') task WHERE json_extract(task.value,'$.status') = 'blocked'
+                AND json_extract(task.value,'$.gateId') <> ''
+                AND task.key IN (SELECT json_extract(s.value,'$.id') FROM json_each(records.value,'$.scenario.steps') s)) AS awaitingApproval
       FROM records WHERE key >= 'run:' AND key < 'run;' AND json_extract(value,'$.workspacePath') = ?
         AND (? = '' OR status = ?) AND (? = '' OR instr(pipeline_casefold(name || ' ' || id), pipeline_casefold(?)) > 0)
         AND (? = '' OR (createdAt,id) < (?,?))
       ORDER BY createdAt DESC, id DESC LIMIT ?
     `).all(path, query.status ?? '', query.status ?? '', query.search ?? '', query.search ?? '',
       query.before?.createdAt ?? '', query.before?.createdAt ?? '', query.before?.id ?? '', limit)
-    return rows.map(row => ({ id: String(row.id), createdAt: String(row.createdAt), name: String(row.name), status: row.status as RunSummary['status'] }))
+    return rows.map(row => ({ id: String(row.id), createdAt: String(row.createdAt), name: String(row.name), status: row.status as RunSummary['status'],
+      ...(typeof row.updatedAt === 'string' && { updatedAt: row.updatedAt }),
+      ...(typeof row.total === 'number' && { progress: { total: row.total, passed: Number(row.passed), awaitingApproval: !!row.awaitingApproval } }) }))
   }
 
   list<T>(prefix: string): T[] {

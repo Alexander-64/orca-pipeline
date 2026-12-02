@@ -2,6 +2,14 @@ export type Language = 'en' | 'ru'
 export const languageOf = (value: unknown): Language => value === 'ru' ? 'ru' : 'en'
 
 const russian = {
+  "Awaiting approval": "Ожидает согласования",
+  "{0}/{1} steps passed": "Пройдено шагов: {0}/{1}",
+  "Unknown host": "Хост неизвестен",
+  "Step count unavailable": "Нет данных о шагах",
+  "Loading step count…": "Загрузка шагов…",
+  "Succeeded": "Успешно",
+  "Open agent log": "Открыть журнал агента",
+  "Open pipeline terminal": "Открыть терминал пайплайна",
   "Paired host": "Подключённый хост",
   "Retry": "Повторить",
   "Project catalog unavailable": "Каталог проектов недоступен",
@@ -31,7 +39,7 @@ const russian = {
   "Launch settings": "Настройки запуска",
   "The product profile supplies repository revisions and checks.": "Ревизии репозиториев и проверки берутся из профиля продукта.",
   "Prepared package": "Готовый пакет",
-  "Choose a package": "Выберите пакет",
+  "No package": "Без пакета",
   "{0} · separate working copy": "{0} · отдельная рабочая копия",
   "Review steps": "Посмотреть шаги",
   "Review the selected SDD steps first.": "Откройте шаги для выбранного сценария кнопкой «Посмотреть шаги».",

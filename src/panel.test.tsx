@@ -1,3 +1,4 @@
+import { runPickerQuery, pickHistoryRun } from './history-fixture'
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { demoDashboard, demoRun, dependencyRun } from './testData'
@@ -229,7 +230,7 @@ test('top run picker locks stored parameters and new-run mode keeps a separate e
     host: mockHost({ settings: { interfaceLanguage: 'ru' }, requests: { 'dashboard.get': () => ({ ...demoDashboard, runs: [saved, other] }) } }),
     persisted: { plugin: { 'pipeline.run-mode': 'existing', 'pipeline.run': saved.id, 'pipeline.stage': 'steps' } }
   })
-  assert.equal(view.valueOf({ label: 'Прогон' }), saved.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(saved.id.slice(-6)))
   assert.equal(view.find({ label: 'Запуск' }), null)
   assert.ok(view.find({ label: 'Параметры этого прогона зафиксированы' }))
   assert.equal(view.find({ label: 'Название шага' }), null)
@@ -241,10 +242,10 @@ test('top run picker locks stored parameters and new-run mode keeps a separate e
   await view.select({ label: 'Этап pipeline' }, 'monitor')
   assert.equal(view.find({ text: 'Запустить' }), null)
   await view.press({ text: 'Новый прогон' })
-  assert.equal(view.valueOf({ label: 'Прогон' }), 'new')
+  assert.ok(String(view.find(runPickerQuery)?.props.title).includes('Новый'))
   assert.ok(view.find({ label: 'Цель' }))
   await view.type({ label: 'Цель' }, 'Новая независимая цель')
-  await view.select({ label: 'Прогон' }, other.id)
+  await pickHistoryRun(view, other.id)
   assert.equal(view.persisted.plugin['pipeline.run'], other.id)
   await view.select({ label: 'Этап pipeline' }, 'project')
   assert.match(JSON.stringify(view.tree()), /Сохранённая цель/)
@@ -272,7 +273,7 @@ test('run result follows the top picker, distinguishes partial results and opens
   await view.toggle({ label: 'Реализация · Готово' })
   assert.ok(view.find({ text: /Код завершения: 0/ }))
   assert.ok(view.find({ text: 'Артефакт: /tmp/result-one.json' }))
-  await view.select({ label: 'Прогон' }, partial.id)
+  await pickHistoryRun(view, partial.id)
   assert.ok(view.find({ text: 'Промежуточные результаты' }))
   assert.ok(view.find({ type: 'CodeView' })?.props.code === 'Промежуточный вывод второй работы')
   await view.toggle({ label: 'Реализация · Выполняется' })
@@ -297,7 +298,7 @@ test('a new run can launch beside an existing run and immediately switches to it
   })
   await view.press({ text: 'Запустить' })
   assert.equal(starts, 1)
-  assert.equal(view.valueOf({ label: 'Прогон' }), launched.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(launched.id.slice(-6)))
   assert.equal(view.persisted.plugin['pipeline.run-mode'], 'existing')
   assert.equal(view.find({ text: 'Запустить' }), null)
   await view.select({ label: 'Этап pipeline' }, 'steps')
@@ -317,9 +318,9 @@ test('global history picker opens older runs outside the currently selected proj
     host: mockHost({ settings: { interfaceLanguage: 'ru' }, requests: { 'dashboard.get': () => ({ ...demoDashboard, runs: [], runHistory: [old], recoveryWarning: 'unconfirmed receipt' }) } }),
     persisted: { plugin: { 'pipeline.run-mode': 'new' } }
   })
-  const picker = view.find({ label: 'Прогон' })!
-  assert.ok((picker.props.options as { value: string }[]).some(option => option.value === old.id))
-  await view.select({ label: 'Прогон' }, old.id)
+  await view.toggle(runPickerQuery)
+  assert.ok(view.findAll({type:'ListItem'}).some(row => row.text.includes(old.id.slice(-6))))
+  await pickHistoryRun(view, old.id)
   assert.equal(view.find({ label: 'Запусков пока нет' }), null)
   assert.ok(view.find({ text: 'Старый прогон' }))
   await view.select({ label: 'Agent Pipeline' }, 'result')
@@ -377,7 +378,7 @@ test('repair action keeps one stable position and preserves navigation during pr
   assert.equal(view.persisted.plugin['pipeline.tab'], 'result')
   const other = { ...structuredClone(continued), id: 'background-run' }
   await view.post('run.changed', { run: other })
-  assert.equal(view.valueOf({ label: 'Прогон' }), paused.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(paused.id.slice(-6)))
   assert.ok(view.find({ text: 'Прогон продолжен' }))
   assert.deepEqual(view.errors, []); assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -594,6 +595,14 @@ steps:
     await view.select({label:'Pipeline template'},'flow')
     await view.press({text:'Back: project and task'})
     await view.type({label:'Task'},'APP-41')
+    await view.toggle({label:'Launch settings'})
+    const picker = {label:'Prepared package'}
+    assert.equal(view.valueOf(picker),'profile/acceptance')
+    await view.select(picker,'none')
+    assert.equal(view.valueOf(picker),'none')
+    assert.equal(view.valueOf({label:'Task'}),'APP-41')
+    assert.ok(view.find({text:'Load from Jira'}))
+    await view.select(picker,'profile/acceptance')
     await view.select({label:'Pipeline stage'},'monitor')
     assert.equal(view.valueOf({label:'Pipeline stage'}),'project')
     await view.press({text:'Review steps'})
@@ -616,11 +625,11 @@ test('keeps edits to a track template when binding a free-text task', async () =
   const workspace = {...demoDashboard.workspaces[0],id:'runtime:example/copy',hostId:'runtime:example'}
   const source = 'name: development\nobjective: Template objective\nsteps:\n- id: build\n  title: Design\n  agent: cline\n  spec: Draft the design\n  acceptance: [git diff --check]\n'
   const track = {track:'A',filename:'development.yaml',source}
-  const view = await mount(panel,{persisted:{plugin:{'pipeline.selected-host':'runtime:example'}},host:mockHost({requests:{
+  const view = await mount(panel,{persisted:{plugin:{'pipeline.selected-host':'runtime:example','pipeline.sdd-task':'Example package'}},host:mockHost({requests:{
     'dashboard.get': () => ({...demoDashboard,hosts:[{id:'example',name:'Example host'}]}),
     'projects.catalog': () => ({directory:'/projects',templates:[{id:'suite',label:'Suite',profile:{
       tracks:{flow:track,fix:{...track,track:'B'},cr:{...track,track:'C'}},repositories:[],historyPaths:[]
-    },options:[{id:'goal/example',label:'Example',mode:'flow'}]}]}),
+    },options:[{id:'goal/example',label:'Example',mode:'flow'},{id:'profile/demo',label:'Example package',mode:'flow'}]}]}),
     'projects.preview': () => ({revision:'v1',scenario:track.filename,lines:['Example']}),
     'projects.create': () => ({workspace}),
     'scenario.open': () => ({source:source.replace('Template objective','Task objective')})
@@ -630,7 +639,17 @@ test('keeps edits to a track template when binding a free-text task', async () =
     await view.select({label:'Pipeline stage'},'steps')
     await view.type({label:'Scenario YAML'},source.replace('Draft the design','Check the design'),{replace:true})
     await view.press({text:'Back: project and task'})
+    await view.toggle({label:'Launch settings'})
+    const picker = {label:'Prepared package'}
+    assert.equal(view.valueOf(picker),'profile/demo')
+    await view.select(picker,'none')
+    assert.equal(view.valueOf({label:'Task'}),'')
+    assert.equal(view.find({text:'Review steps'})?.props.disabled,true)
     await view.type({label:'Task'},'Task objective')
+    await view.select(picker,'profile/demo')
+    assert.equal(view.valueOf({label:'Task'}),'Example package')
+    await view.select(picker,'none')
+    assert.equal(view.valueOf({label:'Task'}),'Task objective')
     await view.press({text:'Review steps'})
     const yaml = view.valueOf({label:'Scenario YAML'}) as string
     assert.match(yaml,/Check the design/)

@@ -39,13 +39,13 @@ import { languageOf, translate, type Language, type Message } from './i18n'
 import { countRunSteps, STATUS } from './step-status'
 import { Comparison, Rehearsal, TemplateLibrary, WorktreeReview, resetRehearsal } from './workflow-views'
 import { RunResult } from './result-view'
-import { HistoryBrowser } from './history-view'
+import { fillLegacyHistory, HistoryBrowser, HistoryOption, historyMetadata } from './history-view'
 import { metricsForRuns } from './metrics'
 import { agentOptions } from './agents'
 import { parseScenario, serializeScenario, workspaceRestrictionConflicts } from './scenario'
 import { waves, validateGraph, patchStep, insertStep, deleteStep } from './editor'
 import { defaultScenario, scenarioTemplate } from './templates'
-import { type Dashboard, type Workspace, type PipelineRun, type PlannerRun, type Scenario, type StepStatus, type RecoveryReport } from './types'
+import { summarizeRun, type RunSummary, type Dashboard, type Workspace, type PipelineRun, type PlannerRun, type Scenario, type StepStatus, type RecoveryReport } from './types'
 import { appendCondition, conditionLabel, conditionValue, filterCondition, parseCondition, parseOutputSchema, predecessorFields, predicates } from '../packages/core/results'
 import type { Predicate } from './types'
 import type { ProjectCatalog, ProjectPreview, SddInput, SddMode, SddTask } from '../packages/core/project-creation'
@@ -116,6 +116,8 @@ const sddCatalog = atom<{ host: string; catalog: ProjectCatalog } | null>(null)
 const sddMode = atom<SddMode>('pipeline.sdd-mode','flow',{persist:'plugin'})
 const sddProduct = atom('pipeline.sdd-project','',{persist:'plugin'})
 const sddQuery = atom('pipeline.sdd-task','',{persist:'plugin'})
+// null keeps automatic issue-key matching for existing drafts.
+const sddPackage = atom<string | null>('pipeline.sdd-package',null,{persist:'plugin'})
 const sddScope = atom('pipeline.sdd-scope','',{persist:'plugin'})
 const sddIssue = atom<{ query: string; task: SddTask } | null>(null)
 const sddPending = atom('pipeline.sdd-pending',false,{persist:'plugin'})
@@ -132,6 +134,7 @@ function trackKey() {
   return JSON.stringify([read(sddCatalog)?.host,selectedProject()?.id,read(sddMode)])
 }
 
+const pickerOpen = atom(false)
 const projectHistory = atom<import('./types').RunSummary[]>([])
 
 function sddProjects(catalog: ProjectCatalog) {
@@ -172,7 +175,9 @@ async function loadSddCatalog(host: string) {
       set(sddCatalog, {host,catalog})
       const name = read(data)?.hosts?.find(item => item.id === host)?.name ?? host
       set(lastCatalogHost, {id:host,name})
-      set(projectHistory,selectedProject()?.profile?.recentRuns ?? [])
+      const recent = selectedProject()?.profile?.recentRuns ?? []
+      set(projectHistory, recent)
+      if (read(pickerOpen)) void fillLegacyHistory(recent)
     }
   } catch (error) {
     if (revision === sddCatalogRevision) {
@@ -376,7 +381,7 @@ async function start(local = false): Promise<void> {
     set(stage, 'monitor')
     set(launchExpanded, false)
     if (selectedProject()?.profile) update(projectHistory,rows => [
-      {id:run.id,workspaceId:id,name:run.scenario.name,createdAt:run.createdAt,status:run.status,controller:'terminal' as const},
+      summarizeRun(run),
       ...rows.filter(row => row.id !== run.id)
     ])
     update(data, previous => mergeRun(previous, run))
@@ -447,8 +452,10 @@ function viewingRun(): boolean {
 }
 
 function newRun(): void {
+  set(pickerOpen, false)
   set(pendingLocalStart, null)
   set(sddQuery, '')
+  set(sddPackage, null)
   set(sddScope, '')
   set(sddIssue, null)
   set(sddPending, false)
@@ -499,31 +506,54 @@ function RunPicker() {
   const scope = project?.profile ? {host:read(sddCatalog)!.host,projectId:project.id} : undefined
   const runs = read(data)?.runHistory ?? read(data)?.runs ?? []
   const run = viewingRun() ? selectedRun() : undefined
-  return <Stack gap="xs"><Box direction="row" align="end" gap="sm" wrap padding="sm" border radius="md" background="muted">
+  const dashboard = read(data)
+  const live = runs.map(summarizeRun)
+  const items = scope ? read(projectHistory) : live
+  const name = (item: RunSummary) => {
+    if (scope) return item.name
+    const source = runs.find(r => r.id === item.id)
+    return (source ? runProject(source) : item.workspaceId) + ' · ' + item.name
+  }
+  const picked = run && items.find(item => item.id === run.id)
+  const metadata = (item: RunSummary) => historyMetadata({ item, language: read(language), workspaces: dashboard?.workspaces ?? [],
+    hosts: dashboard?.hosts, host: scope?.host, live: live.find(r => r.id === item.id) })
+  const selected = picked && metadata(picked)
+  const choose = (value: string) => {
+    set(pickerOpen, false)
+    if (value === 'new') { newRun(); return }
+    const summary = scope && read(projectHistory).find(item => item.id === value)
+    if (summary) {
+      void action(async () => {
+        const {run} = await plugin.request('history.open',{workspaceId:summary.workspaceId,id:value})
+        set(workspaceId,summary.workspaceId); update(data,previous => mergeRun(previous,run))
+        set(runId,value); set(runMode,'existing'); set(stepId,''); set(stage,'monitor'); await refresh()
+      })
+      return
+    }
+    set(runId, value); set(runMode, 'existing'); set(stepId, ''); set(error, null)
+    if (read(tab) === 'scenario') set(stage, 'monitor')
+  }
+  return <Stack gap="xs"><Box direction="row" align="start" gap="sm" wrap padding="sm" border radius="md" background="muted">
     <Box grow width={320} minWidth={0} maxWidth="100%">
-      <Select label={t("Run")} value={run?.id ?? 'new'} options={[
-        { value: 'new', label: t("New run · setup") },
-        ...(scope ? read(projectHistory).map(item => ({value:item.id,label:project!.label + ' · ' + item.name + ' · ' + item.id.slice(-6)})) : runs.map(item => ({ value: item.id, label: `${runProject(item)} · ${item.scenario.name} · ${{ running: t("Running"), paused: t("Paused"), done: t("Completed"), failed: t("Error"), cancelled: t("Cancelled") }[item.status]} · ${item.createdAt.slice(0, 16).replace('T', ' ')} · ${item.id.slice(-6)}` })))
-      ]} onChange={value => {
-        if (value === 'new') { newRun(); return }
-        const summary = scope && read(projectHistory).find(item => item.id === value)
-        if (summary) {
-          void action(async () => {
-            const {run} = await plugin.request('history.open',{workspaceId:summary.workspaceId,id:value})
-            set(workspaceId,summary.workspaceId); update(data,previous => mergeRun(previous,run))
-            set(runId,value); set(runMode,'existing'); set(stepId,''); set(stage,'monitor'); await refresh()
-          })
-          return
-        }
-        set(runId, value); set(runMode, 'existing'); set(stepId, ''); set(error, null)
-        if (read(tab) === 'scenario') set(stage, 'monitor')
-      }} />
+      <Collapsible key="run-history-picker" title={t("Run") + " · " + (picked && selected ? [name(picked), selected.hostName, selected.shortStatus, selected.count, picked.id.slice(-6)].join(' · ') : t("New run · setup"))} open={read(pickerOpen)} onChange={open => {
+        set(pickerOpen, open)
+        if (open) void fillLegacyHistory(items)
+      }}>
+        <Box maxHeight={360} scroll="y"><List label={t("Run")}>
+          <ListItem title={t("New run · setup")} current={!picked} onPress={() => choose('new')} />
+          {items.map(item => <ListItem key={item.id} current={item.id === picked?.id} onPress={() => choose(item.id)}>
+            <HistoryOption item={item} name={name(item)} meta={metadata(item)} />
+          </ListItem>)}
+        </List></Box>
+      </Collapsible>
     </Box>
     <Box key="repair-action" width={205} maxWidth="100%" align="stretch"><RepairButton /></Box>
     <Button variant="outline" onPress={newRun}>{t("New run")}</Button>
     <Badge tone={run ? 'neutral' : 'accent'}>{run ? t("Parameters locked") : t("New run setup")}</Badge>
   </Box>
-    <HistoryBrowser scope={scope} projectLabel={project?.label} current={read(workspaceId)} language={read(language)} workspaces={read(data)?.workspaces ?? []} open={item => {
+    <HistoryBrowser hosts={dashboard?.hosts} live={live} scope={scope} projectLabel={project?.label} current={read(workspaceId)} language={read(language)} workspaces={read(data)?.workspaces ?? []} open={item => {
+      set(pickerOpen, false)
+      if (scope) update(projectHistory, previous => previous.some(row => row.id === item.id) ? previous : [...previous, summarizeRun(item)])
       set(workspaceId,item.sourceWorkspaceId ?? item.workspaceId)
       update(data, previous => mergeRun(previous, item))
       set(runId, item.id); set(runMode, 'existing'); set(stepId, ''); set(tab, 'result')
@@ -919,7 +949,9 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
   const ticket = (query.match(/^[A-Z][A-Z0-9]+-\d+$/i)?.[0]
     ?? query.match(/^https:\/\/[^\s]+\/browse\/([A-Z][A-Z0-9]+-\d+)\/?(?:[?#][^\s]*)?$/i)?.[1])?.toUpperCase()
   const packages = allOptions.filter(option => option.mode && option.id.startsWith('profile/'))
-  const matched = query ? packages.find(option => option.label === query || !query.startsWith('https://') && ticket && option.issueKey === ticket) : undefined
+  const packageId = read(sddPackage)
+  const selectedPackage = packages.find(option => option.id === packageId)
+  const matched = selectedPackage ?? (packageId === null && query ? packages.find(option => option.label === query || !query.startsWith('https://') && ticket && option.issueKey === ticket) : undefined)
   const scopeOptions = allOptions.filter(option => option.mode === mode && option.id.startsWith('goal/'))
   const savedIssue = read(sddIssue)
   const jira = savedIssue?.query === query ? savedIssue.task : undefined
@@ -938,6 +970,7 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
   ]
 
   function changeQuery(value: string) {
+    if (read(sddPackage) !== 'none') set(sddPackage,null)
     set(sddQuery,value)
     set(sddScope,'')
     set(sddIssue,null)
@@ -1025,7 +1058,7 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
     <Box padding="md" gap="md">
       <Select label={t("Project")} value={product.id}
         options={products.map(item => ({value:item.id,label:item.label}))} disabled={read(busy)}
-        onChange={value => { set(sddProduct,value); changeQuery(''); set(sddAttempt,null); set(projectHistory,selectedProject()?.profile?.recentRuns ?? []) }} />
+        onChange={value => { set(sddProduct,value); set(sddPackage,null); changeQuery(''); set(sddAttempt,null); set(projectHistory,selectedProject()?.profile?.recentRuns ?? []) }} />
       <Stack gap="xs">
         <Text weight="semibold">{t("Pipeline template")}</Text>
         <Box direction="row" wrap gap="sm" align="stretch">{routes.map(route => <Box key={route.id} width={205} maxWidth="100%" grow padding="sm" gap="xs"
@@ -1036,7 +1069,7 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
           <Text size="xs" muted>{route.description}</Text>
         </Box>)}</Box>
       </Stack>
-      <Textarea label={t("Task")} value={read(sddQuery)} rows={2} maxLength={12000} disabled={read(busy)}
+      <Textarea label={t("Task")} value={selectedPackage?.label ?? read(sddQuery)} rows={2} maxLength={12000} disabled={read(busy)}
         placeholder={t("Describe the task or enter its issue key")} onChange={changeQuery} />
       {matched ? <Text size="sm" muted>{t("Prepared package {0}", matched.label)}</Text> : null}
       {matched && matched.mode !== mode ? <Text size="sm">{t("This package uses the {0} scenario.", routes.find(route => route.id === matched.mode)!.title)}</Text> : null}
@@ -1044,7 +1077,7 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
         const {task} = await plugin.request('sdd.issue',{query},{timeoutMs:30_000})
         if (read(sddQuery).trim() === query) set(sddIssue,{query,task})
       })}>{t("Load from Jira")}</Button> : null}
-      {jira ? <Stack gap="xs"><Text weight="semibold">{jira.title}</Text>
+      {jira && !matched ? <Stack gap="xs"><Text weight="semibold">{jira.title}</Text>
         {jira.description ? <Text size="sm" muted>{jira.description.slice(0,500) + (jira.description.length > 500 ? '…' : '')}</Text> : null}
       </Stack> : null}
       {task && scopeOptions.length > 1 ? <Select label={t("Product scope")} value={choice?.id ?? ''}
@@ -1060,14 +1093,21 @@ function SddProjectForm({ host, catalog }: {host: string; catalog: ProjectCatalo
           {read(data)?.hosts?.length ? <Select label={t("Host")} value={host}
             options={[{value:'local',label:t("This machine")}, ...(read(data)?.hosts ?? []).map(h => ({value:h.id,label:h.name}))]}
             onChange={switchProjectHost} /> : null}
-          {packages.length ? <Select label={t("Prepared package")} value={matched?.id ?? ''}
-            placeholder={t("Choose a package")} disabled={read(busy)}
-            options={packages.map(option => ({value:option.id,label:option.label}))}
+          {packages.length ? <Select label={t("Prepared package")} value={matched?.id ?? 'none'}
+            disabled={read(busy)} options={[{value:'none',label:t("No package")}, ...packages.map(option => ({value:option.id,label:option.label}))]}
             onChange={value => {
-              const next = packages.find(option => option.id === value)
-              if (!next?.mode) return
-              set(sddMode,next.mode)
-              changeQuery(next.label)
+              if (value === 'none') {
+                // Older saved drafts stored the package label directly in the task field.
+                if (matched?.label === query) changeQuery('')
+              } else {
+                const next = packages.find(option => option.id === value)
+                if (!next?.mode) return
+                set(sddMode,next.mode)
+              }
+              set(sddPackage,value)
+              set(sddPending,true)
+              set(sddAttempt,null)
+              set(error,null)
             }} /> : null}
           {read(sddAttempt)?.key === key ? read(sddAttempt)?.preview?.lines.map(line => <Text size="sm">{line}</Text>) : null}
         </Stack>
@@ -1096,7 +1136,7 @@ function switchProjectHost(value: string) {
   set(emptyHost,value === 'local' ? value : 'runtime:' + value)
   set(workspaceId,''); set(runId,''); set(runMode,'new'); set(stage,'project')
   set(projectForm,null); set(projectName,''); set(catalog,null); set(templatePreview,null)
-  set(sddAttempt,null); set(sddIssue,null); set(sddQuery,''); set(sddScope,'')
+  set(sddAttempt,null); set(sddIssue,null); set(sddQuery,''); set(sddPackage,null); set(sddScope,'')
   set(fileName,''); set(fileNames,null); set(openedFile,null); set(plan,null)
   set(error,null); set(data,null); set(template,'custom')
   syncDraft(defaultScenario(read(language)))
@@ -1380,6 +1420,10 @@ function ScenarioView() {
 }
 
 async function openRun(run: PipelineRun, dispatchId?: string): Promise<void> {
+  if (run.controller === 'terminal' && (!dispatchId || run.backend === 'local')) {
+    await action(async () => { await plugin.request('run.console', { workspaceId: run.workspaceId, id: run.id, ...(dispatchId ? { dispatchId } : {}) }) })
+    return
+  }
   await action(async () => { await plugin.request('run.open', { id: run.id, ...(dispatchId ? { dispatchId } : {}) }) })
 }
 
@@ -1419,7 +1463,7 @@ function AttemptsView({ run }: { run: PipelineRun }) {
         <Row gap="sm" wrap>
           {statusBadge(task.status)}
           {run.controller === 'terminal' ? <Text muted>{t("Terminal run")}</Text> : null}
-          {run.controller === 'terminal' && run.backend === 'local' ? <Text muted>{t("See Latest output and the pipeline terminal for results and checks.")}</Text> : last || task.startup ? <Button icon="next" onPress={() => openRun(run, task.startup?.dispatchId ?? last!.dispatchId)}>{t("Open agent session")}</Button> : <Text muted>{t("The session will appear once dependencies finish and the step starts.")}</Text>}
+          {run.controller === 'terminal' && run.backend === 'local' ? last && <Button icon="next" onPress={() => openRun(run, last.dispatchId)}>{t("Open agent log")}</Button> : last || task.startup ? <Button icon="next" onPress={() => openRun(run, task.startup?.dispatchId ?? last!.dispatchId)}>{t("Open agent session")}</Button> : <Text muted>{t("The session will appear once dependencies finish and the step starts.")}</Text>}
         </Row>
         {last?.status === 'running' && (task.activity === 'unknown' || task.waitReason) ? <Callout tone="warning" title={task.activity === 'unknown' ? t("Activity unconfirmed") : t("Agent status")}><Text>{task.waitReason ?? (run.controller === 'terminal' && run.backend === 'local' ? t("Work has not started yet or has not been confirmed. Check the executor events in the pipeline terminal.") : t("Orca accepted the task and is waiting for the agent to start. Open its session to check for an update or another prompt."))}</Text></Callout> : null}
         <Text size="sm">{t("Agent chain: {0}", [step.agent, ...step.fallback].join(' → '))}</Text>
@@ -1500,13 +1544,13 @@ function AttemptsView({ run }: { run: PipelineRun }) {
               <ListItem
                 title={`${index + 1}. ${attempt.agent} · ${attempt.status}`}
                 description={`${attempt.startedAt}${attempt.reason ? ` · ${attempt.reason}` : ''}${attempt.selectionReason ? ` · ${attempt.selectionReason}` : ''}`}
-                onPress={nativeSession ? () => openRun(run, attempt.dispatchId) : undefined}
+                onPress={() => openRun(run, attempt.dispatchId)}
               />
             ))}
           </List>
         </Collapsible>
         {task.history?.map(revision => <Collapsible title={t("Previous inputs for {0}: {1}", revision.revision, revision.status)}>
-          <List>{revision.attempts.map(attempt => <ListItem title={`${attempt.agent} · ${attempt.status}`} description={attempt.artifactPath ?? attempt.dispatchId} onPress={nativeSession ? () => openRun(run, attempt.dispatchId) : undefined} />)}</List>
+          <List>{revision.attempts.map(attempt => <ListItem title={`${attempt.agent} · ${attempt.status}`} description={attempt.artifactPath ?? attempt.dispatchId} onPress={() => openRun(run, attempt.dispatchId)} />)}</List>
           {revision.attempts.at(-1)?.output ? <CodeView code={revision.attempts.at(-1)!.output!} maxHeight="md" wrap /> : null}
         </Collapsible>)}
         {last?.output ? <Collapsible title={t("Latest output")}><CodeView code={last.output} maxHeight="md" wrap /></Collapsible> : null}
@@ -1564,7 +1608,7 @@ function RunDependencies({ run }: { run: PipelineRun }) {
             {task?.unconfirmedStart ? <Text tone="warning" size="sm">{t("Launch unconfirmed")}</Text> : null}
             {task?.skipReason ? <Text muted size="xs">{diagnosis(task.skipReason)}</Text> : null}
             {task?.status === 'running' && task.waitReason ? <Text size="xs">{task.waitReason}</Text> : null}
-            {dispatch && (run.controller !== 'terminal' || run.backend === 'orca') ? <Button size="sm" onPress={() => openRun(run, dispatch)}>{t("Open {0} session", task.agent)}</Button> : null}
+            {dispatch ? <Button size="sm" onPress={() => openRun(run, dispatch)}>{run.controller === 'terminal' && run.backend === 'local' ? t("Open agent log") : t("Open {0} session", task.agent)}</Button> : null}
             {step.needs.length ? <Stack gap="xs">
               <Text muted size="xs">{step.join === 'all_settled' ? t("↓ After all finish:") : t("↓ After all succeed:")}</Text>
               {step.needs.map(id => <Button size="sm" variant="ghost" tooltip={run.scenario.steps.find(item => item.id === id)?.title ?? id} onPress={() => set(stepId, id)}>{`#${number(id)} → #${number(step.id)} · ${run.tasks[id] ? t(STATUS[run.tasks[id].status].label) : t("Waiting")}`}</Button>)}
@@ -1610,7 +1654,7 @@ function RunsView() {
       </Row>
       {run.pr ? <Callout tone={run.pr.status === 'failed' ? 'danger' : run.pr.status === 'merged' ? 'success' : 'accent'} title={`PR: ${run.pr.status}`}><Text size="sm">{run.pr.url}</Text></Callout> : null}
       <Row gap="xs" wrap>
-        <Button size="sm" variant="outline" icon="next" onPress={() => openRun(run)}>{t("Open Pipeline workspace")}</Button>
+        <Button size="sm" variant="outline" icon="next" onPress={() => openRun(run)}>{t(run.controller === 'terminal' ? "Open pipeline terminal" : "Open Pipeline workspace")}</Button>
         {run.status === 'running' ? <Button size="sm" variant="outline" icon="pause" onPress={() => runCommand('pause', run.id)}>{t("Paused")}</Button> : null}
         {run.status === 'paused' && !needsRecovery(run) ? <Button size="sm" icon="play" onPress={() => runCommand('resume', run.id)}>{t("Resume")}</Button> : null}
         {run.status === 'failed' && !needsRecovery(run) && Object.values(run.tasks).some(task => task.unconfirmedStart || task.attempts.at(-1)?.status === 'running') ? <Button size="sm" onPress={() => runCommand(Object.values(run.tasks).some(task => task.unconfirmedStart) ? 'resume' : 'tick', run.id)}>{Object.values(run.tasks).some(task => task.unconfirmedStart) ? t("Reconcile unfinished launch") : t("Check active agents")}</Button> : null}

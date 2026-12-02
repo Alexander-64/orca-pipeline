@@ -54,6 +54,13 @@ export class PairedProjects {
     return projects
   }
 
+  async ensureWorkspace(workspaceId?: string): Promise<void> {
+    const host = workspaceId?.match(/^runtime:([^/]+)\//)?.[1]
+    if (host && !this.projects.get(host)?.some(workspace => workspace.id === workspaceId)) {
+      await this.select(host)
+    }
+  }
+
   async call<T>(workspace: Workspace, operation: PanelOperation): Promise<T> {
     if (!paired(workspace)) throw new Error('Choose a paired host')
     const environment = workspace.hostId!.slice(prefix.length)

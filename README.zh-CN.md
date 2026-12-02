@@ -10,6 +10,8 @@ Agent Pipeline 是一个 Orca 插件，可以让多个智能体按依赖顺序�
 
 ## 使用已配置的 SDD 项目
 
+最近运行列表在一行中显示主机、结果和已通过的步骤数。对于由终端执行的运行，点击 **Open pipeline terminal** 可连接到所选运行，点击 **Open agent log** 可查看指定尝试的事件。清除预备包后，任务文本会保留。
+
 在 **Project** 中选择项目、流水线模板并输入任务。**Launch settings** 显示仓库、分支和角色。点击 **Review steps** 后，可以在 **Steps** 中选择步骤、编辑依赖和 YAML，再通过 **Launch** 启动。项目历史包含各工作副本的运行记录。
 
 首次启动默认使用 **This machine**。远程主机离线时，可以在目录页面选择 **Host → This machine** 继续本地工作。 如果面板显示 **Project catalog unavailable**，请恢复与主机的连接，然后点击 **Retry** 重新加载项目、流水线和运行历史。

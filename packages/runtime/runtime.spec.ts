@@ -71,7 +71,14 @@ test('file tools reject escapes and symlinks outside the project', async t => {
 test('three sequential steps create distinct workers, store reports and acceptance evidence', async t => {
   const h = await harness(t)
   const run = await h.start(scenario(`- id: audit\n  title: Audit\n  spec: Analyze\n  agent: fixture\n  acceptance: [pwd]\n- id: improve\n  title: Improve\n  spec: Prioritize\n  agent: fixture\n  needs: [audit]\n  acceptance: [pwd]\n- id: review\n  title: Review\n  spec: Review\n  agent: fixture\n  needs: [improve]\n  acceptance: [pwd]`))
-  await until(async () => { await h.coordinator.tick(run.id); return h.coordinator.get(run.id).status === 'done' })
+  for (const step of run.scenario.steps) {
+    await until(async () => {
+      await h.coordinator.tick(run.id)
+      assert.notEqual(run.status, 'failed', `Run failed while waiting for ${step.id}`)
+      return run.tasks[step.id].status === 'done'
+    })
+  }
+  assert.equal(run.status, 'done')
   const tasks = Object.values(run.tasks)
   assert.equal(new Set(tasks.map(task => task.attempts[0].dispatchId)).size, 3)
   for (const task of tasks) { assert.equal(task.attempts[0].checks?.[0].exitCode, 0); assert.match(task.attempts[0].output!, /Fixture report/) }
@@ -174,4 +181,18 @@ test('provider limits apply across executor aliases and writing a checkout is se
   assert.equal(h.store.list('attempt:').length, 3)
   await until(async () => { await coordinator.tick(writeRun.id); return writeRun.status === 'done' })
   assert.equal(h.store.list('attempt:').length, 4)
+})
+
+test('history counts successful scenario steps once and distinguishes approval from other blocked steps', async t => {
+  const { project, store } = await harness(t)
+  const snapshot = {
+    createdAt:'2026-12-01', updatedAt:'2026-12-02', workspacePath:project, status:'running',
+    scenario:{ name:'history', steps:['a','b','c','d'].map(id => ({id})) },
+    tasks:{a:{status:'done'}, b:{status:'blocked',gateId:'g2'}, c:{status:'skipped'}, removed:{status:'done'}}
+  }
+  store.put('run:fixture', snapshot)
+  const page = () => store.runPage(project, {}, 1)[0].progress
+  assert.deepEqual(page(), {passed:1,total:4,awaitingApproval:true})
+  store.put('run:fixture', { ...snapshot, tasks:{...snapshot.tasks, b:{status:'blocked'}} })
+  assert.deepEqual(page(), {passed:1,total:4,awaitingApproval:false})
 })

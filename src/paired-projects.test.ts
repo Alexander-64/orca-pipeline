@@ -27,3 +27,25 @@ test('paired requests read correlated frames on the selected host and close just
   assert.deepEqual(await remote.call(workspace,{op:'files'}), ['build.yaml'])
   assert.deepEqual(calls.map(args => args[1]), ['create','read','close'])
 })
+
+test('a saved workspace selection survives a cold worker and an older host list', async () => {
+  const calls: string[][] = []
+  let current = 'first'
+  const remote = new PairedProjects({ async call(args) {
+    calls.push(args)
+    if (args[0] === 'host') return { hosts: [{ kind: 'environment', id: 'alpha', name: 'Alpha' }] }
+    assert.deepEqual(args, ['worktree', 'ps', '--environment', 'alpha'])
+    return { worktrees: [{ worktreeId: current, repo: 'Project', path: '/project' }] }
+  } })
+  await remote.ensureWorkspace('local-worktree')
+  assert.equal(calls.length, 0)
+  await remote.ensureWorkspace('runtime:alpha/first')
+  assert.equal(remote.projects.get('alpha')?.[0].id, 'runtime:alpha/first')
+  await remote.ensureWorkspace('runtime:alpha/first')
+  assert.equal(calls.length, 2)
+  current = 'second'
+  await remote.ensureWorkspace('runtime:alpha/second')
+  assert.equal(remote.projects.get('alpha')?.[0].id, 'runtime:alpha/second')
+  await remote.ensureWorkspace('runtime:alpha/removed')
+  assert.deepEqual(remote.projects.get('alpha')?.map(w => w.id), ['runtime:alpha/second'])
+})
