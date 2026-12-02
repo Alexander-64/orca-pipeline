@@ -199,9 +199,22 @@ export type Project = { id: string; name: string; path: string; workspaceId: str
 export type RecoveryReport = { runId: string; status: 'checking' | 'continued' | 'blocked' | 'complete'; messages: string[]; updatedAt: string }
 
 export type HistoryCursor = { createdAt: string; id: string }
-export type RunSummary = HistoryCursor & { name: string; status: PipelineRun['status']; workspaceId: string; controller: 'plugin' | 'terminal' }
-export type HistoryQuery = { workspaceId?: string; status?: string; search?: string; before?: HistoryCursor }
+export type RunProgress = { passed: number; total: number; awaitingApproval: boolean }
+export type RunSummary = HistoryCursor & { updatedAt?: string; progress?: RunProgress; name: string; status: PipelineRun['status']; workspaceId: string; controller: 'plugin' | 'terminal' }
+export function summarizeRun(run: PipelineRun): RunSummary {
+  const steps = run.scenario.steps
+  return {
+    id: run.id, name: run.scenario.name, createdAt: run.createdAt, updatedAt: run.updatedAt,
+    status: run.status, workspaceId: run.sourceWorkspaceId ?? run.workspaceId, controller: run.controller ?? 'plugin',
+    progress: {
+      total: steps.length, passed: steps.filter(step => run.tasks[step.id]?.status === 'done').length,
+      awaitingApproval: steps.some(step => run.tasks[step.id]?.status === 'blocked' && !!run.tasks[step.id].gateId)
+    }
+  }
+}
+export type HistoryQuery = { host?: string; projectId?: string; workspaceId?: string; status?: string; search?: string; before?: HistoryCursor }
 export type Dashboard = {
+  hosts?: {id:string; name:string}[]
   projects?: Project[]
   agents?: AgentOption[]
   modelCatalogState?: 'undiscovered' | 'ready' | 'unsupported'

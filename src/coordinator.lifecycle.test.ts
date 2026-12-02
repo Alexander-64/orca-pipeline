@@ -215,6 +215,23 @@ test('draft agent settings preserve completed work and allow an explicit retry a
   assert.equal(run.tasks.b.retrySameAgent, undefined)
 })
 
+test('explicit assignment can retry an exhausted executor without discarding its failed attempt', async () => {
+  const h = coordinatorFixture()
+  const run = await h.coordinator.start(fixtureWorkspace, 'term_1', scenario(`  - id: a
+    title: A
+    spec: Work A
+    agent: codex
+    maxAttempts: 1
+    acceptance: [test]`))
+  h.statuses.set('task_a', 'failed')
+  await h.coordinator.tick(run.id)
+  await assert.rejects(h.coordinator.retry(run.id), /fallback/)
+  await h.coordinator.assignAgent(run.id, 'a', 'codex')
+  await h.coordinator.retry(run.id)
+  assert.deepEqual(h.starts[1], { taskId: 'task_a', agent: 'codex', retryOf: 'dispatch_1' })
+  assert.equal(run.tasks.a.attempts.length, 2)
+})
+
 test('failed manual stop never starts a replacement', async () => {
   const h = coordinatorFixture({ stopError: 'stop_unknown' })
   const run = await h.coordinator.start(fixtureWorkspace, 'term_1', scenario(`  - id: a

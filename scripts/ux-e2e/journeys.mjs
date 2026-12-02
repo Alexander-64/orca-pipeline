@@ -6,12 +6,13 @@ const type = (label, text) => ({ type: { label }, text, replace: true })
 const toggle = label => ({ toggle: { label } })
 export const cases = []
 function add(id, config, actions, check) { cases.push({ id, config, actions, check }) }
+const pickOldRun = [{ toggle: { testId: 'run-history-picker' } }, { press: { type: 'ListItem', text: 'Second project · history-e2e ld-e2e Этот компьютер Выполняется 0/1' } }]
 const newDraft = { empty: true, stage: 'project' }
 const editor = { empty: true, stage: 'steps' }
-add('S01-1', {}, [select('Прогон', 'old-e2e'), select('Этап pipeline', 'project')], s => { assert.equal(s.runId, 'old-e2e'); assert.equal(s.mode, 'existing') })
-add('S01-2', {}, [select('Прогон', 'old-e2e'), select('Agent Pipeline', 'result'), press('Обновить данные')], s => assert.equal(s.runId, 'old-e2e'))
+add('S01-1', {}, [...pickOldRun, select('Этап pipeline', 'project')], s => { assert.equal(s.runId, 'old-e2e'); assert.equal(s.mode, 'existing') })
+add('S01-2', {}, [...pickOldRun, select('Agent Pipeline', 'result'), press('Обновить данные')], s => assert.equal(s.runId, 'old-e2e'))
 add('S02-1', newDraft, [select('Проект', 'workspace-2'), type('Цель', 'E2E objective'), press('Далее: шаги и агенты')], s => { assert.equal(s.workspace, 'workspace-2'); assert.equal(s.stage, 'steps'); assert.equal(s.objective, 'E2E objective') })
-add('S02-2', {}, [press('Новый прогон'), type('Цель', 'Keep this draft'), select('Прогон', 'old-e2e'), press('Новый прогон')], s => { assert.equal(s.mode, 'new'); assert.equal(s.objective, 'Keep this draft') })
+add('S02-2', {}, [press('Новый прогон'), type('Цель', 'Keep this draft'), ...pickOldRun, press('Новый прогон')], s => { assert.equal(s.mode, 'new'); assert.equal(s.objective, 'Keep this draft') })
 add('S03-1', newDraft, [type('Цель', 'Plan E2E'), press('Составить YAML')], s => { assert.match(s.draft, /planned-e2e/); assert.equal(s.stage, 'steps') })
 add('S03-2', { ...newDraft, invalidPlan: true }, [type('Цель', 'Bad plan'), press('Составить YAML')], s => { assert.doesNotMatch(s.draft, /steps: \[/); assert.ok(s.error || s.draftError) })
 add('S04-1', editor, [press('Добавить параллельный'), press('Добавить дочерний'), press('Проверить YAML')], (s, r) => { assert.equal(s.draftError, null); assert.ok(r.calls.some(c => c.name === 'scenario.validate')); assert.ok(s.draft.split('id:').length >= 5) })

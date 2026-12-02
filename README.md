@@ -8,6 +8,29 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 
 ![Agent Pipeline showing a recorded check in the Results view](assets/run-results.png)
 
+## Run a configured SDD project
+
+Recent runs show the host, outcome and completed steps on one line. For terminal-backed runs, **Open pipeline terminal** attaches to the selected run. **Open agent log** opens the recorded attempt on its execution host. Clearing a prepared package keeps the task text.
+
+Select the project, pipeline template and task on **Project**. **Launch settings** lists repository roles and branches. **Review steps** opens the exact YAML prepared for the task. Select any step in the graph or in **Pipeline step**, edit its instructions or dependencies, then use **Launch**. **Browse all runs** shows this project's history across its working copies. For the host configuration see the [template command contract](README.en.md).
+
+The first launch uses **This machine**. To work locally while a saved host is offline, select **Host → This machine** on the catalog screen. If the paired host is offline, the panel shows **Project catalog unavailable**. Reconnect to the host and click **Retry** to reopen its projects, pipelines and run history.
+
+## Create a project
+
+In **New run → 1. Project**, select the host and click **New project**. Enter a name, pick **Empty folder** or a project template offered by that host, and click **Create project**. The panel selects the new workspace. Use **Add existing project** for a repository or folder already on the host. On a newly paired host, register one existing folder first so Orca can open a terminal there. Paired hosts need a matching Pipeline CLI.
+
+The default project directory is `~/OrcaProjects`. Host operators can configure the directory and templates in `~/.config/agent-pipeline/projects.json`. Each template has an ID, a display label and a fixed command argument array. The first argument is an absolute executable path. The plugin appends the new destination path as the last argument. The command creates that directory and prepares its contents.
+
+```json
+{
+  "directory": "/srv/projects",
+  "templates": [
+    {"id": "service", "label": "Service", "command": ["/opt/team/bin/prepare-service"]}
+  ]
+}
+```
+
 ## First run
 
 1. Open **Agent Pipeline** and choose **New run**. Select a project and describe the task and its acceptance checks.
@@ -15,6 +38,12 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 3. In **Steps and agents**, read the graph from top to bottom. Independent steps can start together. Select a step to edit its dependencies, primary agent, fallback order and optional reviewer. Model and effort choices come from the available Orca catalog.
 4. In **Launch**, expand **Run preview** to inspect agent order, review steps and acceptance commands. Check the working folder. A separate Git workspace starts from the current commit. To include uncommitted changes, select the original working folder. Choose **Start run**.
 5. Follow progress in the monitor. Select a step to open its agent session, answer a question or inspect a failed check. **View result** opens the final output. Partial results are available while a run is in progress.
+
+For a local project with a running standalone supervisor, turn off the separate-workspace option and choose **Start with local executors** on the Launch tab. This uses the project’s configured executors and keeps progress, approvals and results in the panel. Start the supervisor once with `pipeline status` in that project.
+
+### Run on a paired Orca host
+
+Install the matching Pipeline CLI in the paired host's terminal PATH and register the remote project with Orca. In **New run → Project → Host**, select the host and its project. Open a file from **Repository scenarios** and choose **Start on selected host**. The project executors run on that machine. A step using project executors selects the current worktree and local placement, relative to the selected host. **Results** shows the recorded attempts. To reconnect, select the host and project again and open its run under **Browse all runs**.
 
 Use the run selector at the top to return to another project’s history. Saved runs keep their original parameters. **New run** opens an editable draft. If a launch is unconfirmed, **Diagnose and continue** checks the launch journal and existing agent sessions.
 

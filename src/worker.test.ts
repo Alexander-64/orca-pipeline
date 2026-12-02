@@ -14,7 +14,8 @@ test('validates a scenario through the worker without starting a run', async () 
     source: 'name: test\nobjective: test\nsteps:\n  - id: one\n    title: One\n    spec: Work\n    agent: codex\n    acceptance: [test]\n'
   })
   assert.equal(answer.scenario.steps[0].id, 'one')
-  const { agents, projects, plans, modelCatalogs, modelCatalogState, unsupportedModelAgents, ...dashboard } = await worker.request('dashboard.get', {})
+  const { hosts, agents, projects, plans, modelCatalogs, modelCatalogState, unsupportedModelAgents, ...dashboard } = await worker.request('dashboard.get', {})
+  assert.ok(Array.isArray(hosts) && hosts.every(host => typeof host.id === 'string'))
   assert.ok(agents?.some(agent => agent.id === 'codex'))
   assert.ok(['ready', 'unsupported', 'undiscovered'].includes(modelCatalogState!))
   assert.deepEqual(plans, [])
@@ -48,6 +49,23 @@ test('restores persisted runs before answering the first dashboard request', asy
   assert.equal(dashboard.runs[0].id, demoRun.id)
   assert.equal(dashboard.runs[0].status, 'done')
   await worker.deactivate()
+})
+
+test('a selected run with large output fits the panel response and retains its original artifact', async () => {
+  const run = structuredClone(demoRun)
+  run.status = 'done'
+  const output = 'observed output '.repeat(100_000)
+  run.tasks.build.attempts = [{ dispatchId: 'large', agent: 'codex', status: 'done', startedAt: run.createdAt,
+    output, artifactPath: '.agent-pipeline/artifacts/large.json' }]
+  const host = mockHost({ storage: { 'pipeline.runs.v1': [run] },
+    results: { 'agents.list': { agents: [] }, 'workspace.list': { workspaces: [], truncated: false } } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const response = await worker.request('dashboard.get', { selectedRunId: run.id })
+    assert.ok(Buffer.byteLength(JSON.stringify(response)) < 1_048_576)
+    assert.equal(response.runs[0].tasks.build.attempts[0].artifactPath, '.agent-pipeline/artifacts/large.json')
+    assert.deepEqual(host.data().storage['pipeline.runs.v1'], [run])
+  } finally { await worker.deactivate() }
 })
 
 test('restored failure details remain available with an orphaned visible launch receipt', async () => {

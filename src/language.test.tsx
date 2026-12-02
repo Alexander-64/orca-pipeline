@@ -1,3 +1,4 @@
+import { runPickerQuery } from './history-fixture'
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { demoDashboard, demoRun } from './testData'
@@ -26,14 +27,14 @@ test('the language switch persists and preserves the run and its original output
   assert.ok(view.find({ text: 'All step results' }))
   await view.select({ label: 'English / Русский' }, 'ru')
   assert.ok(view.find({ text: 'Результаты всех шагов' }))
-  assert.equal(view.valueOf({ label: 'Прогон' }), run.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(run.id.slice(-6)))
   assert.equal(host.data().settings.interfaceLanguage, 'ru')
   const saved = view.persisted.plugin
   await view.unmount()
   view = await mount(panel, { host, persisted: { plugin: saved } })
   assert.equal(view.valueOf({ label: 'English / Русский' }), 'ru')
   await view.select({ label: 'English / Русский' }, 'en')
-  assert.equal(view.valueOf({ label: 'Run' }), run.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(run.id.slice(-6)))
   assert.ok(JSON.stringify(view.tree()).includes(run.tasks.build.attempts[0].output))
   assert.deepEqual(view.errors, [])
   await view.unmount()

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 export type JsonStorage = {
   get(key: string): Promise<unknown>
   set(key: string, value: unknown): Promise<void>
+  keys?(): Promise<string[]>
   delete?(key: string): Promise<void>
 }
 
@@ -14,20 +15,41 @@ function manifest(value: unknown): value is Manifest {
 }
 const chunkKey = (key: string, value: Manifest, index: number) => `${key}.${value.generation}.${index}`
 
+// A journal and a snapshot reader can wrap the same store. Serialize recovery
+// with writes so an in-flight generation is never mistaken for an abandoned one.
+type Queue = { pending: Promise<void>; recovered: Set<string> }
+const queues = new WeakMap<JsonStorage,Queue>()
+const chunkSuffix = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\.(0|[1-9]\d*)$/
+
 // Orca limits each JSON value to 256 KiB. Keep existing inline values readable,
 // and publish a large snapshot only after every immutable chunk is durable.
 export class ChunkedJsonStorage {
-  private writes: Promise<void> = Promise.resolve()
-  constructor(private readonly storage: JsonStorage) {}
+  private readonly queue: Queue
+  constructor(private readonly storage: JsonStorage) {
+    this.queue = queues.get(storage) ?? {pending:Promise.resolve(),recovered:new Set<string>()}
+    queues.set(storage,this.queue)
+  }
+
+  private async recover(key: string, current: unknown): Promise<void> {
+    if (this.queue.recovered.has(key) || !this.storage.keys || !this.storage.delete) return
+    const prefix = key + '.'
+    for (const name of await this.storage.keys()) {
+      if (!name.startsWith(prefix)) continue
+      const chunk = chunkSuffix.exec(name.slice(prefix.length))
+      if (chunk && (!manifest(current) || chunk[1] !== current.generation)) await this.storage.delete(name)
+    }
+    this.queue.recovered.add(key)
+  }
 
   get(key: string): Promise<unknown> {
-    const operation = this.writes.then(() => this.read(key))
-    this.writes = operation.then(() => {}, () => {})
+    const operation = this.queue.pending.then(() => this.read(key))
+    this.queue.pending = operation.then(() => {}, () => {})
     return operation
   }
 
   private async read(key: string): Promise<unknown> {
     const value = await this.storage.get(key)
+    await this.recover(key,value)
     if (!manifest(value)) return value
     const parts: string[] = []
     for (let index = 0; index < value.count; index++) {
@@ -40,8 +62,9 @@ export class ChunkedJsonStorage {
 
   set(key: string, value: unknown): Promise<void> {
     const encoded = JSON.stringify(value)
-    const operation = this.writes.then(async () => {
+    const operation = this.queue.pending.then(async () => {
       const previous = await this.storage.get(key)
+      await this.recover(key,previous)
       let next: Manifest | undefined
       let written = 0
       try {
@@ -62,7 +85,7 @@ export class ChunkedJsonStorage {
       }
       if (manifest(previous)) await this.cleanup(key, previous)
     })
-    this.writes = operation.catch(() => {})
+    this.queue.pending = operation.catch(() => {})
     return operation
   }
 
