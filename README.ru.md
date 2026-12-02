@@ -2,7 +2,9 @@
 
 [English](README.md) · **Русский** · [简体中文](README.zh-CN.md)
 
-Установка на Orca 1.4.263 — `orca plugin install Alexander-64/orca-pipeline@v0.4.0 --json`. Проверьте перечисленные права и издателя перед подтверждением. На Orca 1.4.248 распакуйте архив плагина со страницы релиза и выполните `orca plugin dev load ./agent-pipeline`. [Скачать релиз](https://github.com/Alexander-64/orca-pipeline/releases/tag/v0.4.0)
+**Новое в 0.5.0** · Создание проекта на выбранном хосте, редактирование SDD-сценария перед запуском и переход в терминал из истории. [Примечания к выпуску](docs/release-0.5.0.ru.md)
+
+Установка на Orca 1.4.263 — `orca plugin install Alexander-64/orca-pipeline@v0.5.0 --json`. Проверьте перечисленные права и издателя перед подтверждением. На Orca 1.4.248 распакуйте архив плагина со страницы релиза и выполните `orca plugin dev load ./agent-pipeline`. [Скачать релиз](https://github.com/Alexander-64/orca-pipeline/releases/tag/v0.5.0)
 
 Язык панели и редактора можно выбрать в **English / Русский** наверху панели. Настройка сохраняется между открытиями.
 

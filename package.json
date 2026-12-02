@@ -1,6 +1,6 @@
 {
   "name": "orca-agent-pipeline",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -57,8 +57,11 @@
     "dist/terminal",
     "README.md",
     "README.ru.md",
+    "README.en.md",
     "docs/release-0.4.0.md",
     "docs/release-0.4.0.ru.md",
+    "docs/release-0.5.0.md",
+    "docs/release-0.5.0.ru.md",
     "LICENSE",
     "docs/terminal-agent-implementation-plan.md",
     "scripts/e2e-*.mjs"

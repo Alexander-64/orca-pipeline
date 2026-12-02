@@ -4,7 +4,7 @@
 
 Plan a multi-agent task in Orca, see which steps can run together, and follow each agent through to its result. You can start with a template, ask a planner to draft a workflow, or open an existing `.pipeline.yaml` file.
 
-**New in 0.4.0** · Reuse a parameterized scenario across projects, rehearse branches before launching agents, inspect handoffs, compare two results and review changes from an isolated Git run. [Release notes](docs/release-0.4.0.md)
+**New in 0.5.0** · Create projects on a selected host, edit prepared SDD workflows and attach to runs from project history. [Release notes](docs/release-0.5.0.md)
 
 ![Agent Pipeline showing a recorded check in the Results view](assets/run-results.png)
 
@@ -72,10 +72,10 @@ The copy starts at the source commit. Preview includes ordinary new, changed and
 On Orca 1.4.263, install the versioned plugin from GitHub:
 
 ```sh
-orca plugin install Alexander-64/orca-pipeline@v0.4.0 --json
+orca plugin install Alexander-64/orca-pipeline@v0.5.0 --json
 ```
 
-Orca shows the publisher, version and requested access. Review the details, then use the approval command printed by Orca. On the minimum supported version, Orca 1.4.248, extract the plugin ZIP from the release and run `orca plugin dev load ./agent-pipeline`. [Download the release](https://github.com/Alexander-64/orca-pipeline/releases/tag/v0.4.0)
+Orca shows the publisher, version and requested access. Review the details, then use the approval command printed by Orca. On the minimum supported version, Orca 1.4.248, extract the plugin ZIP from the release and run `orca plugin dev load ./agent-pipeline`. [Download the release](https://github.com/Alexander-64/orca-pipeline/releases/tag/v0.5.0)
 
 The trusted worker runs as your OS user, can open workspaces and terminals, and uses configured agent accounts. It reads the local model catalog to populate model choices. It stores run history and launch receipts in Orca plugin storage, and writes plan documents and attempt artifacts under `.agent-pipeline/` in the project. Review agent output and paths before sharing run data.
 
