@@ -7,6 +7,7 @@ function boundedStorage() {
   let fail: ((key: string) => boolean) | undefined
   return {
     values,
+    keys: async () => [...values.keys()],
     refuse: (predicate?: (key: string) => boolean) => { fail = predicate },
     get: async (key: string) => structuredClone(values.get(key)),
     set: async (key: string, value: unknown) => {
@@ -61,4 +62,17 @@ test('journal growth beyond 256 KiB preserves receipts across concurrent writes 
   assert.deepEqual(records[0], legacy)
   await restored.put({ ...records[1], status: 'completed', result: { id: 'task-created' } })
   assert.equal((await new StorageMutationJournal(host).list())[1].status, 'completed')
+})
+
+test('restart reclaims abandoned chunks and keeps the published snapshot and other keys', async () => {
+  const host = boundedStorage()
+  const generation = '00000000-0000-4000-8000-000000000001'
+  const abandoned = '00000000-0000-4000-8000-000000000002'
+  host.values.set('runs',{format:'pipeline.chunks.v1',generation,count:1})
+  host.values.set('runs.' + generation + '.0','[{"id":"saved"}]')
+  host.values.set('runs.' + abandoned + '.0','unpublished')
+  host.values.set('plans.' + abandoned + '.0','independent')
+  host.values.set('runs.preference','keep')
+  assert.deepEqual(await new ChunkedJsonStorage(host).get('runs'),[{id:'saved'}])
+  assert.deepEqual([...host.values.keys()],['runs','runs.' + generation + '.0','plans.' + abandoned + '.0','runs.preference'])
 })

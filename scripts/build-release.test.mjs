@@ -11,6 +11,18 @@ import { buildRelease, root } from './build-release.mjs'
 const exec = promisify(execFile)
 const yamlRoundTrip = "import {parse,stringify} from './vendor/yaml/index.js'; import assert from 'node:assert/strict'; assert.deepEqual(parse(stringify({steps:[1]})),{steps:[1]})"
 
+test('typecheck without generated Orca types leaves test discovery unchanged', async t => {
+  const project = await mkdtemp(path.join(tmpdir(), 'plugin-typecheck-'))
+  t.after(() => rm(project, { recursive: true, force: true }))
+  const src = path.join(project, 'src')
+  await mkdir(src)
+  await cp(path.join(root, 'tsconfig.json'), path.join(project, 'tsconfig.json'))
+  await writeFile(path.join(src, 'probe.test.ts'), 'export const value = 1\n')
+  await assert.rejects(exec(process.execPath, [path.join(root, 'node_modules/typescript/bin/tsc'), '-p', project]),
+    error => error.stdout?.includes('.orca/types/tsconfig.json'))
+  assert.deepEqual(await readdir(src), ['probe.test.ts'])
+})
+
 // A working-tree copy hides ignored or untracked dependencies. Reconstruct only
 // Git's inventory, including staged additions, without installing dependencies.
 async function copyGitFiles(projectRoot, destination) {

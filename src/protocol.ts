@@ -4,8 +4,15 @@ export {}
 
 declare module 'orca' {
   interface PluginRequests {
-    'dashboard.get': { input: { workspaceId?: string; selectedRunId?: string }; output: Dashboard }
+    'projects.preview': { input: {host: string; template: string; choice: string; sdd?: import('../packages/core/project-creation').SddInput}; output: import('../packages/core/project-creation').ProjectPreview }
+    'sdd.issue': { input: {query: string}; output: {task: import('../packages/core/project-creation').SddTask} }
+    'projects.catalog': { input: {host: string}; output: import('../packages/core/project-creation').ProjectCatalog }
+    'projects.create': { input: {host: string; project: import('../packages/core/project-creation').NewProject}; output: {workspace: import('./types').Workspace} }
+    'projects.register': { input: {host: string; path: string; kind: 'folder' | 'git'}; output: {workspace: import('./types').Workspace} }
+    'hosts.projects': { input: {id: string}; output: {workspaces: import('./types').Workspace[]} }
+    'dashboard.get': { input: { host?: string; workspaceId?: string; selectedRunId?: string }; output: Dashboard }
     'history.list': { input: import('./types').HistoryQuery; output: { rows: import('./types').RunSummary[]; more: boolean } }
+    'history.summary': { input: { workspaceId: string; id: string }; output: import('./types').RunSummary }
     'history.open': { input: { workspaceId: string; id: string }; output: { run: PipelineRun } }
     'editor.open': { input: { workspaceId: string; source: string }; output: { path: string } }
     'editor.publish': { input: { source: string; workspaceId?: string }; output: { ok: true } }
@@ -21,7 +28,9 @@ declare module 'orca' {
     'run.repair': { input: { id: string }; output: { dashboard: Dashboard; report: import('./types').RecoveryReport } }
     'run.diff': { input: { id: string }; output: { patch: string; digest: string; source: string; files: string[] } }
     'run.accept': { input: { id: string; digest: string }; output: { accepted: true } }
+    'run.start-local': { input: { workspaceId: string; source: string; requestId: string }; output: { run: PipelineRun } }
     'run.start': { input: { workspaceId: string; source: string; separateWorkspace?: boolean }; output: { run: PipelineRun } }
+    'run.console': { input: { workspaceId: string; id: string; dispatchId?: string }; output: { opened: true } }
     'run.open': { input: { id: string; dispatchId?: string }; output: { opened: true } }
     'run.assign-agent': { input: { id: string; stepId: string; agent: string }; output: { run: PipelineRun } }
     'run.apply-agents': { input: { id: string; source: string }; output: { run: PipelineRun } }

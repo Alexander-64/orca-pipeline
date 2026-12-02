@@ -28,7 +28,7 @@ export function RunResult({ run, projectName, language, openStep, openAttempt }:
           {attempt ? <Collapsible title={t("Attempt {0} · {1}", task.attempts.length, attempt.agent)}>
             <Text muted size="xs">{attempt.dispatchId}</Text>
             {attempt.output ? <CodeView code={attempt.output} wrap maxHeight="md" /> : <Text>{t("No output yet.")}</Text>}
-            {(run.controller !== 'terminal' || run.backend === 'orca') ? <Button onPress={() => openAttempt(attempt.dispatchId)}>{t("Open agent session")}</Button> : null}
+            <Button onPress={() => openAttempt(attempt.dispatchId)}>{t(run.controller === 'terminal' && run.backend === 'local' ? "Open agent log" : "Open agent session")}</Button>
           </Collapsible> : null}
           <Button size="sm" onPress={() => openStep(step.id)}>{t("Inspect step")}</Button>
         </Stack>

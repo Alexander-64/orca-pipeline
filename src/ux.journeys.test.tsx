@@ -1,5 +1,6 @@
+import { runPickerQuery, pickHistoryRun } from './history-fixture'
 import { assert, mockHost, mount, test } from 'orca/testing'
-import type { HistoryQuery } from './types'
+import { DEFAULT_SCENARIO, type HistoryQuery } from './types'
 import * as panel from './panel'
 import { demoDashboard, demoRun, dependencyRun } from './testData'
 
@@ -74,14 +75,14 @@ test('UX S01 same scenario in different projects remains distinguishable through
   const view = await mount(panel, { persisted: { plugin: selected }, host: mockHost({ settings: { interfaceLanguage: 'ru' }, requests: {
     'dashboard.get': () => ({ ...demoDashboard, runs: [demoRun], runHistory: [demoRun, old] })
   } }) })
-  const options = view.find({ label: 'Прогон' })!.props.options as { value: string; label: string }[]
-  assert.match(options.find(option => option.value === old.id)!.label, /another-project/)
-  await view.select({ label: 'Прогон' }, old.id)
+  await view.toggle(runPickerQuery)
+  assert.ok(view.findAll({type:'ListItem'}).some(row => row.text.includes('another-project')))
+  await pickHistoryRun(view, old.id)
   assert.ok(view.find({ text: /Рабочая папка: \/work\/another-project/ }))
   await view.select({ label: 'Agent Pipeline' }, 'result')
-  assert.equal(view.valueOf({ label: 'Прогон' }), old.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(old.id.slice(-6)))
   await view.post('run.changed', { run: { ...demoRun, updatedAt: '2026-11-17T23:59:59Z' } })
-  assert.equal(view.valueOf({ label: 'Прогон' }), old.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(old.id.slice(-6)))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
@@ -92,7 +93,7 @@ test('UX S01 new draft then history retains project context without altering the
   } }) })
   await view.press({ text: 'Новый прогон' })
   await view.type({ label: 'Цель' }, 'Новый проектный замысел')
-  await view.select({ label: 'Прогон' }, demoRun.id)
+  await pickHistoryRun(view, demoRun.id)
   assert.ok(view.find({ text: new RegExp('Рабочая папка: ' + demoRun.workspacePath) }))
   await view.press({ text: 'Новый прогон' })
   assert.equal(view.valueOf({ label: 'Цель' }), 'Новый проектный замысел')
@@ -175,9 +176,9 @@ for (const language of ['en', 'ru'] as const) test('archive opens older results 
   await view.press({ text: ru ? 'Вся история прогонов' : 'Browse all runs' })
   await view.press({ text: ru ? 'Загрузить ещё' : 'Load older runs' })
   assert.deepEqual(queries[1].before, { id:'recent-001', createdAt: old.createdAt })
-  await view.press({ text: /Archive fixture · Other project/ })
+  await view.press({ type: 'ListItem', label: /Archive fixture · Other project/ })
   assert.deepEqual(opened, [{ workspaceId: project.id, id: old.id }])
-  assert.equal(view.valueOf({ label: ru ? 'Прогон' : 'Run' }), old.id)
+  assert.ok(String(view.find(runPickerQuery)?.props.title).endsWith(old.id.slice(-6)))
   assert.ok(view.find({ text: /Archive fixture/ }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
@@ -235,6 +236,7 @@ for (const backend of ['orca', 'local'] as const) test('live monitor shows recor
   const opened: unknown[] = []
   const view = await mount(panel, { persisted: { plugin: selected }, host: mockHost({ requests: {
     'dashboard.get': () => ({ ...demoDashboard, runs: [run] }),
+    'run.console': input => { opened.push(input); return { opened: true } },
     'run.open': input => { opened.push(input); return { opened: true } }
   } }) })
   assert.ok(view.find({ text: 'Last observation · acceptance · ' + run.createdAt }))
@@ -242,7 +244,14 @@ for (const backend of ['orca', 'local'] as const) test('live monitor shows recor
   if (backend === 'orca') {
     await view.press({ text: 'Open codex session' })
     assert.deepEqual(opened, [{ id: run.id, dispatchId: run.tasks.build.attempts[0].dispatchId }])
-  } else assert.equal(view.find({ text: 'Open codex session' }), null)
+  } else {
+    await view.press({ text: 'Open agent log' })
+    await view.press({ text: 'Open pipeline terminal' })
+    assert.deepEqual(opened, [
+      { workspaceId: run.workspaceId, id: run.id, dispatchId: run.tasks.build.attempts[0].dispatchId },
+      { workspaceId: run.workspaceId, id: run.id }
+    ])
+  }
   await view.unmount()
 })
 
@@ -274,7 +283,7 @@ test('compare two archived reports and approve the previewed worktree digest fro
   } }) })
   await view.toggle({ label: 'Compare two runs' })
   await view.press({ text: 'Use this run as baseline' })
-  await view.select({ label: 'Run' }, next.id)
+  await pickHistoryRun(view, next.id)
   if (!view.find({ label: 'build · Changed' })) await view.toggle({ label: 'Compare two runs' })
   await view.toggle({ label: 'build · Changed' })
   assert.ok(view.find({ text: 'Added report lines' }))
@@ -329,4 +338,35 @@ test('saved template survives reopening the panel and uses the newly selected pr
   assert.match(String(reopened.valueOf({ label: 'Scenario YAML' })), /Check README.md in \/projects\/jarvis/)
   assert.deepEqual(reopened.errors, [])
   await reopened.unmount()
+})
+
+test('recent history renders host, approval and step badges for a legacy paired host', async () => {
+  const run = structuredClone(demoRun)
+  const workspace = { ...demoDashboard.workspaces[0], hostId:'runtime:example', id:'runtime:example/work' }
+  run.workspaceId = workspace.id
+  const track = { track:'A', filename:'flow.yaml', source:DEFAULT_SCENARIO }
+  const row = { id:run.id, workspaceId:workspace.id, controller:'terminal' as const, name:'Ticket', createdAt:run.createdAt, status:run.status }
+  const view = await mount(panel, { persisted:{plugin:{'pipeline.workspace':workspace.id}}, host:mockHost({ requests:{
+    'dashboard.get':() => ({ ...demoDashboard, workspaces:[workspace], hosts:[{id:'example',name:'build-host'}], runs:[] }),
+    'projects.catalog':() => ({directory:'/projects',templates:[{id:'suite',label:'Product',profile:{
+      tracks:{flow:track,fix:{...track,track:'B'},cr:{...track,track:'C'}},repositories:[],historyPaths:[workspace.path],recentRuns:[row]
+    },options:[]}]}),
+    'history.summary':input => {
+      assert.deepEqual(input,{workspaceId:workspace.id,id:run.id})
+      return {...row,progress:{passed:3,total:8,awaitingApproval:true}}
+    }
+  }}) })
+  await view.toggle(runPickerQuery)
+  await view.settled()
+  const option = view.findAll({type:'ListItem'}).find(row => row.text.includes(run.id.slice(-6)))
+  assert.ok(option)
+  assert.ok(option.text.includes('Ticket'))
+  assert.equal(option.props.description, undefined)
+  assert.equal(option.props.title, undefined)
+  const summaryLine = view.find({type:'Row',text:option.text})
+  assert.ok(summaryLine)
+  assert.ok(!summaryLine.props.wrap)
+  for (const text of ['build-host','Approval','3/8']) assert.ok(view.find({type:'Badge',text}), text)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
