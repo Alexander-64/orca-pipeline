@@ -6,13 +6,29 @@ Plan a multi-agent task in Orca, see which steps can run together, and follow ea
 
 **New in 0.5.0** · Create projects on a selected host, edit prepared SDD workflows and attach to runs from project history. [Release notes](docs/release-0.5.0.md)
 
-![Agent Pipeline showing a recorded check in the Results view](assets/run-results.png)
-
 ## Run a configured SDD project
 
-Recent runs show the host, outcome and completed steps on one line. For terminal-backed runs, **Open pipeline terminal** attaches to the selected run. **Open agent log** opens the recorded attempt on its execution host. Clearing a prepared package keeps the task text.
+This example uses a sample **Developer Portal** project. The task is to update the installation guide and verify its links.
 
-Select the project, pipeline template and task on **Project**. **Launch settings** lists repository roles and branches. **Review steps** opens the exact YAML prepared for the task. Select any step in the graph or in **Pipeline step**, edit its instructions or dependencies, then use **Launch**. **Browse all runs** shows this project's history across its working copies. For the host configuration see the [template command contract](README.en.md).
+### 1. Choose the project and task
+
+Open **Project**, select **Developer Portal**, choose **New development** and describe the change. **Launch settings** shows the host and repository revisions. Choose **Review steps** to prepare the working copy.
+
+![English Project tab with Developer Portal selected, three pipeline templates and the documentation task](https://raw.githubusercontent.com/Alexander-64/orca-pipeline/main/docs/images/sdd-project-en.png)
+
+### 2. Review the steps before launch
+
+The **Steps** tab shows the order of work. Here the audit runs first, the edit depends on the audit, and link verification runs last. Select a **Pipeline step** to inspect its instructions and acceptance check. Edit **Scenario YAML** to change the workflow, then open **Launch**.
+
+![English Steps tab showing three execution waves, the selected audit step and editable scenario YAML](https://raw.githubusercontent.com/Alexander-64/orca-pipeline/main/docs/images/sdd-steps-en.png)
+
+### 3. Inspect the result
+
+Open **Results** to see how far the run got. In this example, two steps completed and `npm run check:links` exited with code 1. The final report identifies the broken README link and the file it moved to. **Inspect step** opens the step that produced the report.
+
+![English Results tab showing two completed steps and a link check that points to the moved setup guide](https://raw.githubusercontent.com/Alexander-64/orca-pipeline/main/docs/images/sdd-results-en.png)
+
+**Browse all runs** opens the project's history across its working copies. For terminal-backed runs, **Open pipeline terminal** attaches to the selected run and **Open agent log** opens the recorded attempt on its execution host. [Host template configuration](README.en.md)
 
 The first launch uses **This machine**. To work locally while a saved host is offline, select **Host → This machine** on the catalog screen. If the paired host is offline, the panel shows **Project catalog unavailable**. Reconnect to the host and click **Retry** to reopen its projects, pipelines and run history.
 
